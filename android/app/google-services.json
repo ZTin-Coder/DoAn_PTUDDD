@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "887763100575",
+    "project_id": "vietdukyproject",
+    "storage_bucket": "vietdukyproject.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:887763100575:android:a720c33d67997ecb7b13aa",
+        "android_client_info": {
+          "package_name": "com.example.viet_du_ky"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "887763100575-tmqceo6ua0v63b058a6dqnl37s6bjfgs.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAKF4ZxfPQpiFK8BnLr-76bZxVyqf6HKTI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "887763100575-tmqceo6ua0v63b058a6dqnl37s6bjfgs.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

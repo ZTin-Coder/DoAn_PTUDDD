@@ -1,0 +1,644 @@
+
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert').strict;
+
+const {
+    initializeTestEnvironment,
+    assertFails,
+    assertSucceeds,
+} = require('@firebase/rules-unit-testing');
+
+const projectId = 'demo-viet-du-ky';
+
+function makeItem(ticketId, quantity = 1, price = 1000) {
+    return {
+        ticketId: String(ticketId),
+        destinationId: 1,
+        ticketName: ticketId === '3'
+            ? 'Vé trẻ em'
+            : 'Vé người lớn',
+        quantity,
+        unitPrice: price,
+        subTotal: price * quantity,
+    };
+}
+
+function orderData(
+    orderId,
+    userId,
+    items,
+    cabinClass = 'Deluxe Ocean View'
+) {
+    const subTotal = items.reduce(
+        (sum, item) => sum + item.subTotal, 0
+    );
+
+    const taxAmount = Math.round(subTotal * 0.08);
+
+    const adultCount = items
+        .filter(item => item.ticketId !== '3')
+        .reduce((sum, item) => sum + item.quantity, 0);
+
+    const childCount = items
+        .filter(item => item.ticketId === '3')
+        .reduce((sum, item) => sum + item.quantity, 0);
+
+    return {
+        legacyId: orderId,
+        userId,
+        totalAmount: subTotal + taxAmount,
+        bookingDate: '2026-12-20',
+        visitDate: '2026-12-20',
+        status: 'PAID',
+        paymentMode: 'DEMO',
+        adultCount,
+        childCount,
+        items,
+        taxAmount,
+        discountAmount: 0,
+        pointsUsed: 0,
+        voucherCode: null,
+        cabinClass,
+        destinationId: 1,
+        ticketName: 'Vé người lớn',
+        inventoryReleased: false,
+    };
+}
+
+function paymentData(orderId, uid, amount) {
+    return {
+        orderId,
+        userId: uid,
+        paymentMethod: 'DEMO',
+        amount,
+        mode: 'DEMO',
+        status: 'SUCCESS',
+    };
+}
+
+function notificationData(orderId, uid, items, status) {
+    return {
+        userId: uid,
+        relatedOrderId: orderId,
+        relatedOrderStatus: status,
+        relatedOrderItems: items.map(item => ({
+            ticketId: item.ticketId,
+            quantity: item.quantity,
+        })),
+        type: 'tour',
+        title: status === 'PAID'
+            ? 'Đặt vé DEMO thành công'
+            : 'Đơn DEMO đã được hủy',
+        content: status === 'PAID'
+            ? 'Đơn đã xác nhận'
+            : 'Tồn kho đã được hoàn',
+        isRead: false,
+    };
+}
+
+// Transaction đặt vé
+async function book(db, data) {
+    const orderId = String(data.legacyId);
+
+    const orderRef = db.collection('orders').doc(orderId);
+    const paymentRef = db.collection('payments').doc(orderId);
+    const notificationRef =
+        db.collection('notifications').doc(orderId);
+
+    return db.runTransaction(async transaction => {
+        const existing = await transaction.get(orderRef);
+
+        if (existing.exists) {
+            if (existing.data().userId !== data.userId) {
+                throw new Error('Wrong order owner');
+            }
+            return;
+        }
+
+        const ticketRefs = data.items.map(item =>
+            db.collection('tickets').doc(item.ticketId)
+        );
+
+        const snapshots = await Promise.all(
+            ticketRefs.map(ref => transaction.get(ref))
+        );
+
+        for (let i = 0; i < data.items.length; i++) {
+            const item = data.items[i];
+            const snapshot = snapshots[i];
+
+            if (!snapshot.exists) {
+                throw new Error('Ticket does not exist');
+            }
+
+            const stock = snapshot.data().stockQuantity;
+
+            if (stock < item.quantity) {
+                throw new Error('Not enough stock');
+            }
+
+            transaction.update(ticketRefs[i], {
+                stockQuantity: stock - item.quantity,
+                lastMutationOrderId: orderId,
+                updatedAt: 'now',
+            });
+        }
+
+        transaction.set(orderRef, {
+            ...data,
+            status: 'PAID',
+        });
+
+        for (const item of data.items) {
+            transaction.set(
+                orderRef
+                    .collection('orderDetails')
+                    .doc(item.ticketId),
+                {
+                    orderId: data.legacyId,
+                    destinationId: item.destinationId,
+                    ticketId: String(item.ticketId),
+                    quantity: item.quantity,
+                    unitPrice: item.unitPrice,
+                    subTotal: item.subTotal,
+                    ticketName: item.ticketName,
+                }
+            );
+        }
+
+        transaction.set(
+            paymentRef,
+            paymentData(
+                data.legacyId,
+                data.userId,
+                data.totalAmount
+            )
+        );
+
+        transaction.set(
+            notificationRef,
+            notificationData(
+                data.legacyId,
+                data.userId,
+                data.items,
+                'PAID'
+            )
+        );
+
+        // Không REFUNDED trong transaction đặt vé.
+    });
+}
+
+// Transaction hủy vé
+async function cancel(db, orderId) {
+    const id = String(orderId);
+
+    const orderRef = db.collection('orders').doc(id);
+    const paymentRef = db.collection('payments').doc(id);
+    const notificationRef =
+        db.collection('notifications').doc(`${id}-cancel`);
+
+    return db.runTransaction(async transaction => {
+        const orderSnapshot = await transaction.get(orderRef);
+        const paymentSnapshot = await transaction.get(paymentRef);
+
+        if (!orderSnapshot.exists) {
+            throw new Error('Order does not exist');
+        }
+
+        const data = orderSnapshot.data();
+
+        if (
+            data.status !== 'PAID' ||
+            data.inventoryReleased !== false
+        ) {
+            throw new Error('Order cannot be cancelled');
+        }
+
+        if (
+            !paymentSnapshot.exists ||
+            paymentSnapshot.data().status !== 'SUCCESS'
+        ) {
+            throw new Error('Invalid payment');
+        }
+
+        const ticketRefs = data.items.map(item =>
+            db.collection('tickets').doc(item.ticketId)
+        );
+
+        const snapshots = await Promise.all(
+            ticketRefs.map(ref => transaction.get(ref))
+        );
+
+        for (let i = 0; i < data.items.length; i++) {
+            if (!snapshots[i].exists) {
+                throw new Error('Ticket does not exist');
+            }
+
+            const stock = snapshots[i].data().stockQuantity;
+
+            transaction.update(ticketRefs[i], {
+                stockQuantity: stock + data.items[i].quantity,
+                lastMutationOrderId: id,
+                updatedAt: 'now',
+            });
+        }
+
+        transaction.set(orderRef, {
+            ...data,
+            status: 'CANCELLED',
+            inventoryReleased: true,
+            cancelledAt: 'now',
+            cancellationReason: 'Người dùng hủy',
+            updatedAt: 'now',
+        });
+
+        // Chỉ hoàn tiền khi thực hiện hủy đơn.
+        transaction.update(paymentRef, {
+            status: 'REFUNDED',
+            updatedAt: 'now',
+        });
+
+        transaction.set(
+            notificationRef,
+            notificationData(
+                orderId,
+                data.userId,
+                data.items,
+                'CANCELLED'
+            )
+        );
+    });
+}
+
+async function main() {
+    // Bảo đảm chỉ chạy trên Emulator.
+    if (!process.env.FIRESTORE_EMULATOR_HOST) {
+        throw new Error(
+            'Phải chạy bằng Firebase Firestore Emulator'
+        );
+    }
+
+    const testEnv = await initializeTestEnvironment({
+        projectId,
+        firestore: {
+            rules: fs.readFileSync(
+                path.join(__dirname, '..', 'firestore.rules'),
+                'utf8'
+            ),
+        },
+    });
+
+    try {
+        await testEnv.clearFirestore();
+
+        // Tạo dữ liệu mẫu trên Emulator.
+        await testEnv.withSecurityRulesDisabled(
+            async context => {
+                const db = context.firestore();
+
+                await db.collection('users').doc('alice').set({
+                    email: 'alice@example.com',
+                    fullName: 'Alice',
+                    phone: '0900000001',
+                    role: 'TRAVELER',
+                    status: 'ACTIVE',
+                    rewardPoints: 0,
+                    walletBalance: 0,
+                });
+
+                await db.collection('users').doc('bob').set({
+                    email: 'bob@example.com',
+                    fullName: 'Bob',
+                    phone: '0900000002',
+                    role: 'TRAVELER',
+                    status: 'ACTIVE',
+                    rewardPoints: 0,
+                    walletBalance: 0,
+                });
+
+                await db.collection('destinations').doc('1').set({
+                    status: 'PUBLISHED',
+                });
+
+                for (const id of ['1', '2', '3']) {
+                    await db.collection('tickets').doc(id).set({
+                        destinationId: 1,
+                        status: 'AVAILABLE',
+                        price: 1000,
+                        stockQuantity: 5,
+                        ticketType: id === '3' ? 'CHILD' : 'ADULT',
+                    });
+                }
+            }
+        );
+
+        const alice = testEnv.authenticatedContext('alice', {
+            email: 'alice@example.com',
+        }).firestore();
+
+        const bob = testEnv.authenticatedContext('bob', {
+            email: 'bob@example.com',
+        }).firestore();
+
+        // Chỉ đọc để kiểm tra kết quả thực tế.
+        async function readDoc(collection, id) {
+            let data;
+
+            await testEnv.withSecurityRulesDisabled(
+                async context => {
+                    const snapshot = await context.firestore()
+                        .collection(collection)
+                        .doc(String(id))
+                        .get();
+
+                    data = snapshot.data();
+                }
+            );
+
+            return data;
+        }
+
+        async function checkStock(id, expected) {
+            const ticket = await readDoc('tickets', id);
+
+            assert.equal(
+                ticket.stockQuantity,
+                expected,
+                `Sai tồn kho ticket ${id}`
+            );
+
+            console.log(
+                `STOCK ${id}: ${ticket.stockQuantity} - PASS`
+            );
+        }
+
+        // 1. Đặt vé đầu tiên
+        console.log('CASE:first-booking');
+
+        const firstOrder = orderData(
+            123, 'alice', [makeItem('1')]
+        );
+
+        await assertSucceeds(book(alice, firstOrder));
+
+        await checkStock('1', 4);
+
+        assert.equal(
+            (await readDoc('orders', 123)).status,
+            'PAID'
+        );
+
+        assert.equal(
+            (await readDoc('payments', 123)).status,
+            'SUCCESS'
+        );
+
+        console.log('PASS:first-booking');
+
+        // 2. Đặt lại cùng requestId
+        console.log('CASE:duplicate-booking');
+
+        await assertSucceeds(book(alice, firstOrder));
+
+        await checkStock('1', 4);
+
+        console.log('PASS:duplicate-booking');
+
+        // 3. Người khác đặt hộ trái phép
+        console.log('CASE:wrong-owner');
+
+        await assertFails(
+            book(
+                bob,
+                orderData(124, 'alice', [makeItem('1')])
+            )
+        );
+
+        await checkStock('1', 4);
+
+        console.log('PASS:wrong-owner');
+
+        // 4. Đặt hai loại vé
+        console.log('CASE:two-types');
+
+        await assertSucceeds(
+            book(
+                alice,
+                orderData(300, 'alice', [
+                    makeItem('1'),
+                    makeItem('3'),
+                ])
+            )
+        );
+
+        await checkStock('1', 3);
+        await checkStock('3', 4);
+
+        console.log('PASS:two-types');
+
+        // 5. Tổng tiền không hợp lệ
+        console.log('CASE:invalid-two-types-total');
+
+        const invalidOrder = orderData(
+            301,
+            'alice',
+            [makeItem('1'), makeItem('3')]
+        );
+
+        invalidOrder.totalAmount = 1080;
+
+        await assertFails(book(alice, invalidOrder));
+
+        await checkStock('1', 3);
+        await checkStock('3', 4);
+
+        console.log('PASS:invalid-two-types-total');
+
+        // 6. Vé có phụ thu Royal Suite
+        console.log('CASE:surcharge');
+
+        await assertSucceeds(
+            book(
+                alice,
+                orderData(
+                    302,
+                    'alice',
+                    [makeItem('1', 1, 651000)],
+                    'Royal Suite'
+                )
+            )
+        );
+
+        await checkStock('1', 2);
+
+        console.log('PASS:surcharge');
+
+        // 7. Hai người đặt cùng lúc
+        console.log('CASE:concurrent');
+
+        const concurrent = await Promise.allSettled([
+            book(
+                alice,
+                orderData(
+                    200,
+                    'alice',
+                    [makeItem('2', 4)]
+                )
+            ),
+            book(
+                bob,
+                orderData(
+                    201,
+                    'bob',
+                    [makeItem('2', 4)]
+                )
+            ),
+        ]);
+
+        const fulfilled = concurrent.filter(
+            result => result.status === 'fulfilled'
+        );
+
+        assert.equal(
+            fulfilled.length,
+            1,
+            'Chỉ được có một đơn đặt thành công'
+        );
+
+        await checkStock('2', 1);
+
+        console.log('PASS:concurrent');
+
+        // 8. Tạo payment giả
+        console.log('CASE:payment-deny');
+
+        await assertFails(
+            alice.collection('payments').doc('fake').set({
+                orderId: 123,
+                userId: 'alice',
+                paymentMethod: 'DEMO',
+                amount: 999,
+                mode: 'DEMO',
+                status: 'SUCCESS',
+            })
+        );
+
+        console.log('PASS:payment-deny');
+
+        // 9. Tự ý hoàn tiền không hủy đơn
+        console.log('CASE:refund-only-deny');
+
+        await assertFails(
+            alice.collection('payments').doc('123').update({
+                status: 'REFUNDED',
+                updatedAt: 'now',
+            })
+        );
+
+        console.log('PASS:refund-only-deny');
+
+        // 10. Tự ý sửa tồn kho
+        console.log('CASE:ticket-deny');
+
+        await assertFails(
+            alice.collection('tickets').doc('1').update({
+                stockQuantity: 0,
+                lastMutationOrderId: '123',
+                updatedAt: 'now',
+            })
+        );
+
+        await checkStock('1', 2);
+
+        console.log('PASS:ticket-deny');
+
+        // 11. Hủy đơn đầu tiên
+        console.log('CASE:cancel');
+
+        await assertSucceeds(cancel(alice, 123));
+
+        // Tồn kho 2 + 1 = 3, không phải 5.
+        await checkStock('1', 3);
+
+        const cancelledOrder = await readDoc('orders', 123);
+        const refundedPayment = await readDoc('payments', 123);
+
+        assert.equal(cancelledOrder.status, 'CANCELLED');
+        assert.equal(cancelledOrder.inventoryReleased, true);
+        assert.equal(refundedPayment.status, 'REFUNDED');
+
+        console.log('PASS:cancel');
+
+        // 12. Không được hủy lặp lại
+        console.log('CASE:repeat-cancel');
+
+        await assertFails(
+            alice.collection('orders').doc('123').update({
+                status: 'CANCELLED',
+                inventoryReleased: true,
+                cancelledAt: 'now',
+                cancellationReason: 'Hủy lần hai',
+                updatedAt: 'now',
+            })
+        );
+
+        await checkStock('1', 3);
+
+        console.log('PASS:repeat-cancel');
+
+        // 13. Không được hoàn tồn kho lần hai
+        console.log('CASE:repeat-stock-release');
+
+        await assertFails(
+            alice.collection('tickets').doc('1').update({
+                stockQuantity: 4,
+                lastMutationOrderId: '123',
+                updatedAt: 'now',
+            })
+        );
+
+        await checkStock('1', 3);
+
+        console.log('PASS:repeat-stock-release');
+
+        // 14. Hủy ngay sau khi đặt
+        console.log('CASE:immediate-cancel');
+
+        await assertSucceeds(
+            book(
+                alice,
+                orderData(400, 'alice', [makeItem('1')])
+            )
+        );
+
+        await checkStock('1', 2);
+
+        await assertSucceeds(cancel(alice, 400));
+
+        await checkStock('1', 3);
+
+        assert.equal(
+            (await readDoc('payments', 400)).status,
+            'REFUNDED'
+        );
+
+        console.log('PASS:immediate-cancel');
+
+        console.log('==========================');
+        console.log('BOOKING_RULES_PASS');
+        console.log('==========================');
+
+    } finally {
+        await testEnv.cleanup();
+    }
+}
+
+main().catch(error => {
+    console.error('==========================');
+    console.error('BOOKING_RULES_FAIL');
+    console.error(error);
+    console.error('==========================');
+    process.exitCode = 1;
+});

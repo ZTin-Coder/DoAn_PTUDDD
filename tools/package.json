@@ -1,0 +1,14 @@
+{
+  "name": "viet-du-ky-firestore-tools",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "seed": "node seed_firestore.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.6.0"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.0"
+  }
+}

@@ -1,0 +1,1048 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function profile(uid) {
+      return get(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function isActive() {
+      return signedIn()
+        && profile(request.auth.uid).data.status == 'ACTIVE';
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && profile(request.auth.uid).data.status == 'ACTIVE'
+        && profile(request.auth.uid).data.role == 'ADMIN';
+    }
+
+    // ==========================================
+    // BOOKING PRICING
+    // ==========================================
+
+    function cabinSurchargeFor(cabinClass) {
+      return cabinClass == 'Royal Suite'
+          || cabinClass == 'Tổng Thống'
+        ? 650000
+        : (
+          cabinClass == 'Panorama'
+            || cabinClass == 'VIP'
+            ? 300000
+            : 0
+        );
+    }
+
+    function cabinSurcharge() {
+      return cabinSurchargeFor(request.resource.data.cabinClass);
+    }
+
+    function voucherDiscount(code) {
+      let voucherPath =
+        /databases/$(database)/documents/vouchers/$(code);
+
+      return code == null || code == ''
+        ? 0
+        : get(voucherPath).data.discountAmount;
+    }
+
+    function validBookingDiscount() {
+      let code = request.resource.data.voucherCode;
+      let voucherPath =
+        /databases/$(database)/documents/vouchers/$(code);
+      let voucher =
+        code == null || code == ''
+          ? null
+          : get(voucherPath);
+
+      return request.resource.data.discountAmount is int
+        && 'pointsUsed' in request.resource.data
+        && request.resource.data.pointsUsed is int
+        && request.resource.data.pointsUsed == 0
+        && (
+          code != null
+          && code != ''
+          || request.resource.data.discountAmount == 0
+        )
+        && (
+          code == null
+          || code == ''
+          || (
+            voucher != null
+            && voucher.data.status == 'ACTIVE'
+            && voucher.data.discountAmount is int
+            && voucher.data.validFrom <= request.time
+            && voucher.data.validUntil >= request.time
+          )
+        )
+        && request.resource.data.discountAmount ==
+          voucherDiscount(code);
+    }
+
+
+    // ==========================================
+    // BOOKING ITEM VALIDATION
+    // ==========================================
+
+    function validBookingItem0(orderId) {
+      let item = request.resource.data.items[0];
+
+      let ticket =
+        get(/databases/$(database)/documents/tickets/$(item.ticketId));
+
+      let afterTicket =
+        getAfter(/databases/$(database)/documents/tickets/$(item.ticketId));
+
+      return item.ticketId is string
+        && item.quantity is int
+        && item.quantity > 0
+        && item.unitPrice is int
+        && item.subTotal is int
+        && item.subTotal == item.unitPrice * item.quantity
+        && item.destinationId == request.resource.data.destinationId
+        && ticket.data.price + cabinSurcharge() == item.unitPrice
+        && afterTicket.data.stockQuantity ==
+          ticket.data.stockQuantity - item.quantity
+        && afterTicket.data.stockQuantity >= 0
+        && afterTicket.data.lastMutationOrderId == orderId;
+    }
+
+    function validBookingItem1(orderId) {
+      let item = request.resource.data.items[1];
+
+      let ticket =
+        get(/databases/$(database)/documents/tickets/$(item.ticketId));
+
+      let afterTicket =
+        getAfter(/databases/$(database)/documents/tickets/$(item.ticketId));
+
+      return item.ticketId is string
+        && item.quantity is int
+        && item.quantity > 0
+        && item.unitPrice is int
+        && item.subTotal is int
+        && item.subTotal == item.unitPrice * item.quantity
+        && item.destinationId == request.resource.data.destinationId
+        && ticket.data.price == item.unitPrice
+        && afterTicket.data.stockQuantity ==
+          ticket.data.stockQuantity - item.quantity
+        && afterTicket.data.stockQuantity >= 0
+        && afterTicket.data.lastMutationOrderId == orderId;
+    }
+
+    function validOrderDetail(orderId, detailId) {
+      let order = getAfter(
+        /databases/$(database)/documents/orders/$(orderId)
+      );
+      let item0 = order.data.items[0];
+      let item1 = order.data.items.size() == 2
+        ? order.data.items[1]
+        : null;
+      let ticket =
+        get(/databases/$(database)/documents/tickets/$(detailId));
+      let afterTicket =
+        getAfter(/databases/$(database)/documents/tickets/$(detailId));
+
+      return order != null
+        && order.data.status == 'PAID'
+        && order.data.paymentMode == 'DEMO'
+        && order.data.inventoryReleased == false
+        && order.data.userId == request.auth.uid
+        && order.data.items is list
+        && order.data.items.size() >= 1
+        && order.data.items.size() <= 2
+        && request.resource.data.orderId is int
+        && string(request.resource.data.orderId) == orderId
+        && request.resource.data.ticketId is string
+        && request.resource.data.ticketId == detailId
+        && request.resource.data.destinationId
+          == order.data.destinationId
+        && request.resource.data.quantity is int
+        && request.resource.data.unitPrice is int
+        && request.resource.data.subTotal is int
+        && request.resource.data.subTotal ==
+          request.resource.data.unitPrice
+            * request.resource.data.quantity
+        && (
+          (
+            item0.ticketId == detailId
+            && ticket.data.destinationId == order.data.destinationId
+            && ticket.data.status == 'AVAILABLE'
+            && ticket.data.ticketType == 'ADULT'
+            && ticket.data.price + cabinSurchargeFor(
+              order.data.cabinClass
+            )
+              == request.resource.data.unitPrice
+            && request.resource.data.quantity == item0.quantity
+            && request.resource.data.unitPrice == item0.unitPrice
+            && request.resource.data.subTotal == item0.subTotal
+            && afterTicket.data.stockQuantity ==
+              ticket.data.stockQuantity - item0.quantity
+          )
+          || (
+            order.data.items.size() == 2
+            && item1.ticketId == detailId
+            && ticket.data.destinationId == order.data.destinationId
+            && ticket.data.status == 'AVAILABLE'
+            && ticket.data.ticketType == 'CHILD'
+            && ticket.data.price == request.resource.data.unitPrice
+            && request.resource.data.quantity == item1.quantity
+            && request.resource.data.unitPrice == item1.unitPrice
+            && request.resource.data.subTotal == item1.subTotal
+            && afterTicket.data.stockQuantity ==
+              ticket.data.stockQuantity - item1.quantity
+          )
+        );
+    }
+
+    function validOrderDetails(orderId) {
+      let item0 = request.resource.data.items[0];
+      let detail0 = getAfter(
+        /databases/$(database)/documents/orders/$(orderId)
+          /orderDetails/$(item0.ticketId)
+      );
+      let detail1 = request.resource.data.items.size() == 2
+        ? getAfter(
+          /databases/$(database)/documents/orders/$(orderId)
+            /orderDetails/$(request.resource.data.items[1].ticketId)
+        )
+        : null;
+
+      return detail0 != null
+        && (
+          request.resource.data.items.size() == 1
+          || detail1 != null
+        );
+    }
+
+    function bookingSubTotal() {
+      return request.resource.data.items.size() == 1
+        ? request.resource.data.items[0].subTotal
+        : request.resource.data.items[0].subTotal
+          + request.resource.data.items[1].subTotal;
+    }
+
+    function validBookingTotal() {
+      return request.resource.data.taxAmount is int
+        && request.resource.data.discountAmount is int
+        && request.resource.data.taxAmount * 100 >=
+          bookingSubTotal() * 8 - 50
+        && request.resource.data.taxAmount * 100 <=
+          bookingSubTotal() * 8 + 50
+        && validBookingDiscount()
+        && (
+          (
+            request.resource.data.items.size() == 1
+            && request.resource.data.totalAmount ==
+              request.resource.data.items[0].subTotal
+                + request.resource.data.taxAmount
+                - request.resource.data.discountAmount
+          )
+          || (
+            request.resource.data.items.size() == 2
+            && request.resource.data.totalAmount ==
+              request.resource.data.items[0].subTotal
+                + request.resource.data.items[1].subTotal
+                + request.resource.data.taxAmount
+                - request.resource.data.discountAmount
+          )
+        );
+    }
+
+    // ==========================================
+    // CANCEL ITEM VALIDATION
+    // ==========================================
+
+    function validCancelItem0(orderId) {
+      let item = resource.data.items[0];
+
+      let ticket =
+        get(/databases/$(database)/documents/tickets/$(item.ticketId));
+
+      let afterTicket =
+        getAfter(/databases/$(database)/documents/tickets/$(item.ticketId));
+
+      return afterTicket.data.stockQuantity ==
+          ticket.data.stockQuantity + item.quantity
+        && afterTicket.data.lastMutationOrderId == orderId
+        && afterTicket.data.diff(ticket.data).affectedKeys()
+          .hasOnly([
+            'stockQuantity',
+            'lastMutationOrderId',
+            'updatedAt'
+          ]);
+    }
+
+    function validCancelItem1(orderId) {
+      let item = resource.data.items[1];
+
+      let ticket =
+        get(/databases/$(database)/documents/tickets/$(item.ticketId));
+
+      let afterTicket =
+        getAfter(/databases/$(database)/documents/tickets/$(item.ticketId));
+
+      return afterTicket.data.stockQuantity ==
+          ticket.data.stockQuantity + item.quantity
+        && afterTicket.data.lastMutationOrderId == orderId
+        && afterTicket.data.diff(ticket.data).affectedKeys()
+          .hasOnly([
+            'stockQuantity',
+            'lastMutationOrderId',
+            'updatedAt'
+          ]);
+    }
+
+    // ==========================================
+    // TICKET MUTATION
+    // ==========================================
+
+    
+function validStockDelta(items, ticketId, direction) {
+  return items is list
+    && items.size() >= 1
+    && items.size() <= 2
+    && request.resource.data.stockQuantity is int
+    && request.resource.data.stockQuantity >= 0
+    && (
+      (
+        items[0].ticketId == ticketId
+        && items[0].quantity is int
+        && items[0].quantity > 0
+        && request.resource.data.stockQuantity ==
+          resource.data.stockQuantity
+          + direction * items[0].quantity
+      )
+      || (
+        items.size() == 2
+        && items[1].ticketId == ticketId
+        && items[1].quantity is int
+        && items[1].quantity > 0
+        && request.resource.data.stockQuantity ==
+          resource.data.stockQuantity
+          + direction * items[1].quantity
+      )
+    );
+}
+
+function validStockDeltaFromDetail(orderId, ticketId, direction) {
+  let detail = getAfter(
+    /databases/$(database)/documents/orders/$(orderId)
+      /orderDetails/$(ticketId)
+  );
+
+  return detail != null
+    && detail.data.orderId is int
+    && string(detail.data.orderId) == orderId
+    && detail.data.ticketId == ticketId
+    && detail.data.quantity is int
+    && detail.data.quantity > 0
+    && request.resource.data.stockQuantity is int
+    && request.resource.data.stockQuantity >= 0
+    && request.resource.data.stockQuantity ==
+      resource.data.stockQuantity
+      + direction * detail.data.quantity;
+}
+
+function validCancelTicketMutation(orderId, ticketId) {
+  let beforeOrder = get(
+    /databases/$(database)/documents/orders/$(orderId)
+  );
+  let afterOrder = getAfter(
+    /databases/$(database)/documents/orders/$(orderId)
+  );
+
+  return beforeOrder != null
+    && afterOrder != null
+    && beforeOrder.data.status == 'PAID'
+    && beforeOrder.data.inventoryReleased == false
+    && afterOrder.data.status == 'CANCELLED'
+    && afterOrder.data.inventoryReleased == true
+    && afterOrder.data.items == beforeOrder.data.items
+    && (
+      beforeOrder.data.userId == request.auth.uid
+      || isAdmin()
+    )
+    && validStockDelta(
+      beforeOrder.data.items,
+      ticketId,
+      1
+    );
+}
+
+function validNewTicketMutation(ticketId) {
+  let orderId =
+    request.resource.data.lastMutationOrderId;
+  let afterOrder = getAfter(
+    /databases/$(database)/documents/orders/$(orderId)
+  );
+
+  return orderId is string
+    && afterOrder != null
+    && get(
+      /databases/$(database)/documents/orders/$(orderId)
+    ) == null
+    && afterOrder.data.userId == request.auth.uid
+    && afterOrder.data.status == 'PAID'
+    && afterOrder.data.paymentMode == 'DEMO'
+    && afterOrder.data.inventoryReleased == false
+    && validStockDeltaFromDetail(orderId, ticketId, -1);
+}
+
+
+    // ==========================================
+    // USERS
+    // ==========================================
+
+    match /users/{uid} {
+      allow read: if signedIn()
+        && (
+          request.auth.uid == uid
+          || isAdmin()
+        );
+
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == 'TRAVELER'
+        && request.resource.data.status == 'ACTIVE'
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 0
+        && request.resource.data.fullName.size() <= 100
+        && request.resource.data.phone is string
+        && request.resource.data.phone.size() <= 20
+        && request.resource.data.rewardPoints is int
+        && request.resource.data.rewardPoints == 0
+        && request.resource.data.walletBalance is int
+        && request.resource.data.walletBalance == 0;
+
+      allow update: if signedIn()
+        && request.auth.uid == uid
+        && isActive()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'fullName',
+            'phone',
+            'avatarUrl',
+            'updatedAt'
+          ])
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.status == resource.data.status;
+
+      allow update: if isAdmin()
+        && request.resource.data.status != 'CANCELLED'
+        && (
+          request.resource.data.role == 'ADMIN'
+          || request.resource.data.role == 'TRAVELER'
+        )
+        && (
+          resource.data.role != 'ADMIN'
+          || (
+            request.resource.data.role == 'ADMIN'
+            && request.resource.data.status == 'ACTIVE'
+          )
+        )
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'role',
+            'status',
+            'updatedAt'
+          ]);
+
+      allow delete: if false;
+    }
+
+    // ==========================================
+    // PROVINCES
+    // ==========================================
+
+    match /provinces/{provinceId} {
+      allow read: if resource.data.status == 'ACTIVE'
+        || isAdmin();
+
+      allow write: if isAdmin();
+    }
+
+    // ==========================================
+    // CATEGORIES
+    // ==========================================
+
+    match /categories/{categoryId} {
+      allow read: if resource.data.status == 'ACTIVE'
+        || isAdmin();
+
+      allow write: if isAdmin();
+    }
+
+    // ==========================================
+    // DESTINATIONS
+    // ==========================================
+
+    match /destinations/{destinationId} {
+      allow read: if resource.data.status == 'PUBLISHED'
+        || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /destinationImages/{imageId} {
+      allow read: if isAdmin()
+        || (
+          resource.data.destinationId is int
+          && get(
+            /databases/$(database)/documents/destinations/
+              $(resource.data.destinationId)
+          ).data.status == 'PUBLISHED'
+        );
+      allow create: if isAdmin()
+        && request.resource.data.destinationId is int
+        && request.resource.data.imageUrl is string
+        && request.resource.data.sortOrder is int;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'imageUrl',
+            'caption',
+            'sortOrder',
+            'updatedAt'
+          ]);
+      allow delete: if isAdmin();
+    }
+
+    match /vouchers/{voucherCode} {
+      allow read: if isAdmin()
+        || resource.data.status == 'ACTIVE';
+      allow create: if isAdmin()
+        && request.resource.data.code == voucherCode
+        && request.resource.data.status == 'ACTIVE'
+        && request.resource.data.discountAmount is int
+        && request.resource.data.discountAmount > 0
+        && request.resource.data.validFrom is timestamp
+        && request.resource.data.validUntil is timestamp
+        && request.resource.data.validUntil >=
+          request.resource.data.validFrom;
+      allow update: if isAdmin()
+        && request.resource.data.code == resource.data.code
+        && (
+          request.resource.data.status == 'ACTIVE'
+          || request.resource.data.status == 'INACTIVE'
+        )
+        && request.resource.data.discountAmount is int
+        && request.resource.data.discountAmount > 0
+        && request.resource.data.validFrom is timestamp
+        && request.resource.data.validUntil is timestamp
+        && request.resource.data.validUntil >=
+          request.resource.data.validFrom
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'status',
+            'discountAmount',
+            'description',
+            'validFrom',
+            'validUntil',
+            'updatedAt'
+          ]);
+      allow delete: if false;
+    }
+
+    match /adminDestinationMetadata/{destinationId} {
+      allow read, write: if isAdmin();
+    }
+
+    // ==========================================
+    // REVIEWS
+    // ==========================================
+
+    match /reviews/{reviewId} {
+      allow read: if resource.data.status == 'VISIBLE'
+        || (
+          signedIn()
+          && resource.data.userId == request.auth.uid
+        )
+        || isAdmin();
+
+      allow create: if isActive()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && request.resource.data.comment is string
+        && request.resource.data.comment.size() <= 1000
+        && request.resource.data.status == 'PENDING';
+
+      allow update: if isActive()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.destinationId ==
+          resource.data.destinationId
+        && (
+          resource.data.status == 'PENDING'
+          || resource.data.status == 'VISIBLE'
+        )
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && request.resource.data.comment is string
+        && request.resource.data.comment.size() <= 1000
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'rating',
+            'comment',
+            'imageUrl',
+            'visitDate',
+            'status',
+            'updatedAt'
+          ]);
+
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'status',
+            'moderationNote',
+            'updatedAt'
+          ])
+        && (
+          request.resource.data.status == 'VISIBLE'
+          || request.resource.data.status == 'HIDDEN'
+        );
+
+      allow update: if isActive()
+        && resource.data.status == 'VISIBLE'
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'helpfulCount',
+            'updatedAt'
+          ])
+        && request.resource.data.helpfulCount ==
+          resource.data.helpfulCount + 1;
+
+      allow delete: if false;
+    }
+
+    // ==========================================
+    // FAVORITES
+    // ==========================================
+
+    match /favorites/{favoriteId} {
+      allow read: if isActive()
+        && (
+          resource == null
+          || resource.data.userId == request.auth.uid
+        );
+
+      allow create: if isActive()
+        && request.resource.data.userId == request.auth.uid
+        && favoriteId ==
+          request.auth.uid + '_' +
+          string(request.resource.data.destinationId);
+
+      allow delete: if isActive()
+        && resource.data.userId == request.auth.uid;
+
+      allow update: if false;
+    }
+
+    // ==========================================
+    // TICKETS
+    // ==========================================
+
+    match /tickets/{ticketId} {
+      allow read: if resource.data.status == 'AVAILABLE'
+        || isAdmin();
+
+      allow create: if isAdmin();
+
+      allow update: if isActive()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'stockQuantity',
+            'lastMutationOrderId',
+            'updatedAt'
+          ])
+        && request.resource.data.lastMutationOrderId is string
+          && validNewTicketMutation(ticketId);
+
+      allow update: if isActive()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly([
+              'stockQuantity',
+              'lastMutationOrderId',
+              'updatedAt'
+            ])
+          && request.resource.data.lastMutationOrderId is string
+          && validCancelTicketMutation(
+            request.resource.data.lastMutationOrderId,
+            ticketId
+          );
+
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'ticketName',
+            'description',
+            'price',
+            'stockQuantity',
+            'status',
+            'updatedAt'
+          ]);
+
+      allow delete: if isAdmin();
+
+      match /availability/{dateKey} {
+        allow read: if resource.data.status == 'AVAILABLE'
+          || isAdmin();
+
+        allow write: if isAdmin();
+      }
+    }
+
+    // ==========================================
+    // NOTIFICATIONS
+    // ==========================================
+
+    match /notifications/{notificationId} {
+      allow read: if isActive()
+        && resource.data.userId == request.auth.uid;
+
+      allow update: if isActive()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'isRead',
+            'updatedAt'
+          ]);
+
+      allow create: if isAdmin()
+        || (
+          isActive()
+          && request.resource.data.userId == request.auth.uid
+          && request.resource.data.relatedOrderId is int
+          && (
+            request.resource.data.relatedOrderStatus == 'PAID'
+            || request.resource.data.relatedOrderStatus == 'CANCELLED'
+          )
+          && request.resource.data.relatedOrderItems is list
+          && request.resource.data.relatedOrderItems.size() >= 1
+        );
+
+      allow delete: if false;
+    }
+
+    // ==========================================
+    // ORDERS
+    // ==========================================
+
+    
+function validCancelTransaction(orderId) {
+  let beforePayment = get(
+    /databases/$(database)/documents/payments/$(orderId)
+  );
+
+  let afterPayment = getAfter(
+    /databases/$(database)/documents/payments/$(orderId)
+  );
+
+  return resource.data.status == 'PAID'
+    && resource.data.inventoryReleased == false
+    && request.resource.data.status == 'CANCELLED'
+    && request.resource.data.inventoryReleased == true
+
+    && resource.data.items is list
+    && resource.data.items.size() >= 1
+    && resource.data.items.size() <= 2
+
+    && beforePayment != null
+    && afterPayment != null
+
+    && beforePayment.data.mode == 'DEMO'
+    && beforePayment.data.status == 'SUCCESS'
+    && beforePayment.data.userId == resource.data.userId
+    && beforePayment.data.amount == resource.data.totalAmount
+    && string(beforePayment.data.orderId) == orderId
+
+    && afterPayment.data.status == 'REFUNDED'
+    && afterPayment.data.diff(beforePayment.data)
+      .affectedKeys().hasOnly([
+        'status',
+        'updatedAt'
+      ])
+
+    && validCancelItem0(orderId)
+
+    && (
+      resource.data.items.size() == 1
+      || (
+        resource.data.items[0].ticketId
+          != resource.data.items[1].ticketId
+        && validCancelItem1(orderId)
+      )
+    );
+}
+
+function validBookingPayment(orderId) {
+  let payment = getAfter(
+    /databases/$(database)/documents/payments/$(orderId)
+  );
+
+  return payment != null
+    && payment.data.userId == request.auth.uid
+    && payment.data.orderId is int
+    && string(payment.data.orderId) == orderId
+    && payment.data.mode == 'DEMO'
+    && payment.data.status == 'SUCCESS'
+    && payment.data.amount == request.resource.data.totalAmount;
+}
+
+function validPaymentOrder(orderId) {
+  let order = getAfter(
+    /databases/$(database)/documents/orders/$(orderId)
+  );
+  let subTotal = order.data.items.size() == 1
+    ? order.data.items[0].subTotal
+    : order.data.items[0].subTotal
+      + order.data.items[1].subTotal;
+  let code = order.data.voucherCode;
+  let voucher = code == null || code == ''
+    ? null
+    : get(
+      /databases/$(database)/documents/vouchers/$(code)
+    );
+  let detail0 = getAfter(
+    /databases/$(database)/documents/orders/$(orderId)
+      /orderDetails/$(order.data.items[0].ticketId)
+  );
+  let detail1 = order.data.items.size() == 2
+    ? getAfter(
+      /databases/$(database)/documents/orders/$(orderId)
+        /orderDetails/$(order.data.items[1].ticketId)
+    )
+    : null;
+
+  return order != null
+    && order.data.status == 'PAID'
+    && detail0 != null
+    && (
+      order.data.items.size() == 1
+      || detail1 != null
+    )
+    && order.data.userId == request.auth.uid
+    && order.data.status == 'PAID'
+    && order.data.totalAmount == request.resource.data.amount
+    && order.data.totalAmount is int
+    && order.data.totalAmount > 0
+    && order.data.taxAmount is int
+    && order.data.discountAmount is int
+    && order.data.pointsUsed is int
+    && order.data.pointsUsed == 0
+    && order.data.taxAmount * 100 >= subTotal * 8 - 50
+    && order.data.taxAmount * 100 <= subTotal * 8 + 50
+    && (
+      (
+        code == null
+        || code == ''
+      )
+        ? order.data.discountAmount == 0
+        : (
+        voucher != null
+        && voucher.data.status == 'ACTIVE'
+        && voucher.data.validFrom <= request.time
+        && voucher.data.validUntil >= request.time
+        && order.data.discountAmount == voucher.data.discountAmount
+      )
+    )
+    && order.data.totalAmount ==
+      subTotal + order.data.taxAmount
+        - order.data.discountAmount;
+}
+
+function validPublishedDestination() {
+    let destination = get(
+      /databases/$(database)/documents/destinations/
+        $(request.resource.data.destinationId)
+    );
+
+    return request.resource.data.destinationId is int
+      && destination.data.status == 'PUBLISHED';
+}
+
+function validBookingCounts() {
+    let items = request.resource.data.items;
+
+    return request.resource.data.adultCount is int
+      && request.resource.data.childCount is int
+      && request.resource.data.adultCount > 0
+      && request.resource.data.childCount >= 0
+      && request.resource.data.adultCount == items[0].quantity
+      && (
+        items.size() == 1
+          ? request.resource.data.childCount == 0
+          : request.resource.data.childCount == items[1].quantity
+      );
+}
+
+match /orders/{orderId} {
+  allow read: if isActive()
+    && (
+      resource == null
+      || resource.data.userId == request.auth.uid
+      || isAdmin()
+    );
+
+  // Dat ve mot loai ve
+  allow create: if isActive()
+    && request.resource.data.userId == request.auth.uid
+    && request.resource.data.status == 'PAID'
+    && request.resource.data.paymentMode == 'DEMO'
+    && request.resource.data.items is list
+    && request.resource.data.items.size() >= 1
+    && request.resource.data.items.size() <= 2
+    && request.resource.data.totalAmount is int
+    && request.resource.data.totalAmount > 0
+    && request.resource.data.inventoryReleased == false
+    && validPublishedDestination()
+    && validBookingCounts()
+    && validBookingPayment(orderId)
+    && validOrderDetails(orderId)
+    && request.resource.data.items.size() == 1;
+
+  // Dat ve hai loai ve
+  allow create: if isActive()
+    && request.resource.data.userId == request.auth.uid
+    && request.resource.data.status == 'PAID'
+    && request.resource.data.paymentMode == 'DEMO'
+    && request.resource.data.items is list
+    && request.resource.data.items.size() == 2
+    && request.resource.data.items[0].ticketId
+      != request.resource.data.items[1].ticketId
+    && request.resource.data.totalAmount is int
+    && request.resource.data.totalAmount > 0
+    && request.resource.data.inventoryReleased == false
+    && validPublishedDestination()
+    && validBookingCounts()
+    && validBookingPayment(orderId)
+    && validOrderDetails(orderId)
+    && request.resource.data.items.size() == 2;
+
+  // Traveler cancel
+  allow update: if isActive()
+    && resource.data.userId == request.auth.uid
+    && request.resource.data.diff(resource.data)
+      .affectedKeys().hasOnly([
+        'status',
+        'inventoryReleased',
+        'cancelledAt',
+        'cancellationReason',
+        'updatedAt'
+      ])
+    && validCancelTransaction(orderId);
+
+  // Admin update
+  allow update: if isAdmin()
+    && resource.data.status != 'CANCELLED'
+    && request.resource.data.status != 'CANCELLED'
+    && request.resource.data.diff(resource.data)
+      .affectedKeys().hasOnly([
+        'status',
+        'subStatus',
+        'cancellationReason',
+        'updatedAt'
+      ]);
+
+  // Admin cancel
+  allow update: if isAdmin()
+    && request.resource.data.diff(resource.data)
+      .affectedKeys().hasOnly([
+        'status',
+        'subStatus',
+        'inventoryReleased',
+        'cancelledAt',
+        'cancellationReason',
+        'updatedAt'
+      ])
+    && validCancelTransaction(orderId);
+
+  allow delete: if false;
+
+  match /orderDetails/{detailId} {
+    allow read: if isActive()
+      && (
+        get(
+          /databases/$(database)/documents/orders/$(orderId)
+        ).data.userId == request.auth.uid
+        || isAdmin()
+      );
+
+    allow create: if isActive()
+      && validOrderDetail(orderId, detailId);
+
+    allow update, delete: if false;
+  }
+
+}
+
+
+    // ==========================================
+    // PAYMENTS
+    // ==========================================
+
+    match /payments/{paymentId} {
+      allow read: if isActive()
+        && (
+          resource.data.userId == request.auth.uid
+          || isAdmin()
+        );
+
+      allow create: if isActive()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.mode == 'DEMO'
+        && request.resource.data.status == 'SUCCESS'
+        && request.resource.data.orderId is int
+        && paymentId == string(request.resource.data.orderId)
+        && validPaymentOrder(request.resource.data.orderId)
+        && request.resource.data.amount is int;
+
+      // G9.6 FIX: Traveler/Admin refund
+      // Chỉ cho phép hoàn tiền khi hủy đơn
+      // trong cùng Firestore transaction.
+
+      allow update: if isActive()
+        && (
+          resource.data.userId == request.auth.uid
+          || isAdmin()
+        )
+        && resource.data.mode == 'DEMO'
+        && resource.data.status == 'SUCCESS'
+        && request.resource.data.status == 'REFUNDED'
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'status',
+            'updatedAt'
+          ])
+        && get(
+          /databases/$(database)/documents/orders/$(resource.data.orderId)
+        ).data.status == 'PAID'
+        && getAfter(
+          /databases/$(database)/documents/orders/$(resource.data.orderId)
+        ).data.status == 'CANCELLED'
+        && getAfter(
+          /databases/$(database)/documents/orders/$(resource.data.orderId)
+        ).data.inventoryReleased == true;
+
+      allow delete: if false;
+    }
+
+    // ==========================================
+    // DENY BY DEFAULT
+    // ==========================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

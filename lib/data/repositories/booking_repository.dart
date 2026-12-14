@@ -1,0 +1,414 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:viet_du_ky/models/order_detail_model.dart';
+import 'package:viet_du_ky/models/order_model.dart';
+import 'package:viet_du_ky/models/payment_model.dart';
+import 'package:viet_du_ky/services/booking_pricing.dart';
+
+class BookingRepository {
+  BookingRepository({FirebaseFirestore? firestore})
+      : _firestoreOverride = firestore;
+
+  final FirebaseFirestore? _firestoreOverride;
+  FirebaseFirestore get _firestore =>
+      _firestoreOverride ?? FirebaseFirestore.instance;
+
+  Future<List<OrderModel>> getOrdersByUid(String uid) async {
+    final snapshot = await _firestore
+        .collection('orders')
+        .where('userId', isEqualTo: uid)
+        .get();
+    return snapshot.docs
+        .map((doc) => OrderModel.fromFirestore(doc.id, doc.data()))
+        .toList(growable: false);
+  }
+
+  Future<List<OrderDetailModel>> getOrderDetails(int orderId) async {
+    final snapshot = await _firestore
+        .collection('orders')
+        .doc(orderId.toString())
+        .collection('orderDetails')
+        .get();
+    return snapshot.docs
+        .map(
+          (doc) => OrderDetailModel.fromFirestore(doc.id, doc.data()),
+        )
+        .toList(growable: false);
+  }
+
+  Future<PaymentModel?> getPaymentByOrderId(int orderId) async {
+    final snapshot =
+        await _firestore.collection('payments').doc(orderId.toString()).get();
+    if (!snapshot.exists || snapshot.data() == null) return null;
+    return PaymentModel.fromFirestore(snapshot.id, snapshot.data()!);
+  }
+
+  Future<OrderModel> submitDemoBooking({
+    required int requestId,
+    required String uid,
+    required OrderModel order,
+    required List<OrderDetailModel> details,
+  }) async {
+    final orderRef = _firestore.collection('orders').doc(requestId.toString());
+    final paymentRef =
+        _firestore.collection('payments').doc(requestId.toString());
+    final notificationRef =
+        _firestore.collection('notifications').doc(requestId.toString());
+    final profileRef = _firestore.collection('users').doc(uid);
+    final destinationRef =
+        _firestore.collection('destinations').doc('${order.destinationId}');
+
+    final aggregated = <String, OrderDetailModel>{};
+    for (final detail in details) {
+      if (detail.quantity <= 0) {
+        throw StateError('Số lượng vé phải lớn hơn 0.');
+      }
+      final existing = aggregated[detail.ticketId];
+      aggregated[detail.ticketId] = existing == null
+          ? detail
+          : detail.copyWith(
+              quantity: existing.quantity + detail.quantity,
+              subTotal: existing.subTotal + detail.subTotal,
+            );
+    }
+
+    if (aggregated.isEmpty || aggregated.length > 2) {
+      throw StateError('Đơn chỉ hỗ trợ tối đa hai loại vé.');
+    }
+
+    final itemList = aggregated.values.toList(growable: false);
+    final ticketRefs = itemList
+        .map(
+          (detail) => _firestore.collection('tickets').doc(detail.ticketId),
+        )
+        .toList(growable: false);
+
+    return _firestore.runTransaction<OrderModel>((transaction) async {
+      final existing = await transaction.get(orderRef);
+      if (existing.exists && existing.data() != null) {
+        if (existing.data()?['userId'] != uid) {
+          throw StateError('RequestId đã thuộc tài khoản khác.');
+        }
+        return OrderModel.fromFirestore(
+          existing.id,
+          existing.data()!,
+        );
+      }
+
+      final profile = await transaction.get(profileRef);
+      final destination = await transaction.get(destinationRef);
+      final normalizedVoucher = order.voucherCode?.trim().toUpperCase();
+      final voucherRef = normalizedVoucher == null || normalizedVoucher.isEmpty
+          ? null
+          : _firestore.collection('vouchers').doc(normalizedVoucher);
+      final voucher =
+          voucherRef == null ? null : await transaction.get(voucherRef);
+      final ticketSnapshots = await Future.wait(
+        ticketRefs.map(transaction.get),
+      );
+
+      if (!profile.exists || profile.data()?['status'] != 'ACTIVE') {
+        throw StateError('Tài khoản không hoạt động.');
+      }
+      if (!destination.exists || destination.data()?['status'] != 'PUBLISHED') {
+        throw StateError('Địa danh không còn mở bán.');
+      }
+
+      var expectedTotal = 0;
+      final items = <Map<String, dynamic>>[];
+      var adultQuantity = 0;
+      var childQuantity = 0;
+      for (var i = 0; i < itemList.length; i++) {
+        final detail = itemList[i];
+        final ticket = ticketSnapshots[i];
+        final ticketData = ticket.data();
+        if (!ticket.exists ||
+            ticketData == null ||
+            ticketData['status'] != 'AVAILABLE' ||
+            ticketData['destinationId'] != order.destinationId) {
+          throw StateError('Vé không còn bán.');
+        }
+        final ticketType = _ticketType(ticketData);
+        if (ticketType != 'ADULT' && ticketType != 'CHILD') {
+          throw StateError('Loại vé không hợp lệ.');
+        }
+        final stock = (ticketData['stockQuantity'] as num?)?.toInt() ?? 0;
+        if (stock < detail.quantity) {
+          throw StateError('Không đủ vé trong kho.');
+        }
+        final ticketPrice = (ticketData['price'] as num?)?.toInt() ?? -1;
+        if (ticketPrice < 0) {
+          throw StateError('Giá vé không hợp lệ.');
+        }
+        final unitPrice = ticketType == 'ADULT'
+            ? ticketPrice + BookingPricing.cabinSurcharge(order.cabinClass)
+            : ticketPrice;
+        final subTotal = unitPrice * detail.quantity;
+        expectedTotal += subTotal;
+        if (ticketType == 'ADULT') {
+          adultQuantity += detail.quantity;
+        } else {
+          childQuantity += detail.quantity;
+        }
+        items.add({
+          'ticketId': detail.ticketId.toString(),
+          'destinationId': order.destinationId,
+          'ticketName': ticketData['ticketName'] ?? '',
+          'quantity': detail.quantity,
+          'unitPrice': unitPrice,
+          'subTotal': subTotal,
+        });
+      }
+
+      if (adultQuantity != order.adultCount ||
+          childQuantity != order.childCount ||
+          order.adultCount <= 0 ||
+          order.childCount < 0) {
+        throw StateError('Số lượng vé không khớp với đơn.');
+      }
+
+      final availablePoints =
+          (profile.data()?['rewardPoints'] as num?)?.toInt() ?? 0;
+      final voucherDiscount = voucher == null ? 0 : _voucherDiscount(voucher);
+      if (order.pointsUsed != 0 && order.pointsUsed != 500) {
+        throw StateError('Điểm thưởng không hợp lệ.');
+      }
+      if (order.pointsUsed == 500 && availablePoints < 500) {
+        throw StateError('Không đủ điểm thưởng.');
+      }
+      if (order.paymentMethod != 'DEMO') {
+        throw StateError('Chỉ hỗ trợ thanh toán mô phỏng.');
+      }
+      if (order.pointsUsed != 0) {
+        throw StateError('Sử dụng điểm thưởng tạm thời bị vô hiệu hóa.');
+      }
+
+      final tax = BookingPricing.taxAmount(expectedTotal);
+      final discount = voucherDiscount +
+          BookingPricing.pointsDiscount(
+            order.pointsUsed,
+            availablePoints,
+          );
+      final totalAmount = expectedTotal + tax - discount;
+      if (totalAmount <= 0 ||
+          order.taxAmount.round() != tax ||
+          order.discountAmount.round() != discount ||
+          order.totalAmount.round() != totalAmount) {
+        throw StateError('Tổng tiền không khớp với giá vé hiện tại.');
+      }
+
+      final orderData = order.toFirestore()
+        ..['items'] = items
+        ..['bookingDate'] = _parseVisitDate(order.bookingDate)
+        ..['visitDate'] = _parseVisitDate(order.bookingDate)
+        ..['paymentMode'] = 'DEMO'
+        ..['voucherCode'] = normalizedVoucher
+        ..['taxAmount'] = tax
+        ..['discountAmount'] = discount
+        ..['totalAmount'] = totalAmount
+        ..['createdAt'] = FieldValue.serverTimestamp()
+        ..['updatedAt'] = FieldValue.serverTimestamp()
+        ..['inventoryReleased'] = false;
+      final paymentData = PaymentModel(
+        orderId: requestId,
+        firebaseUid: uid,
+        paymentMethod: 'DEMO',
+        amount: totalAmount.toDouble(),
+        transactionId: 'DEMO-$requestId',
+        status: 'SUCCESS',
+      ).toFirestore()
+        ..['voucherCode'] = normalizedVoucher
+        ..['discountAmount'] = discount
+        ..['createdAt'] = FieldValue.serverTimestamp()
+        ..['updatedAt'] = FieldValue.serverTimestamp()
+        ..['paymentDate'] = FieldValue.serverTimestamp();
+      final notificationData = {
+        'userId': uid,
+        'relatedDestinationId': order.destinationId,
+        'relatedOrderId': requestId,
+        'relatedOrderStatus': 'PAID',
+        'relatedOrderItems': items,
+        'type': 'tour',
+        'title': 'Đặt vé DEMO thành công',
+        'content': 'Đơn ${order.orderCode} đã được xác nhận mô phỏng.',
+        'isRead': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      };
+
+      for (var i = 0; i < itemList.length; i++) {
+        final detail = itemList[i];
+        final ticket = ticketSnapshots[i];
+        final stock = (ticket.data()!['stockQuantity'] as num).toInt();
+        transaction.update(ticketRefs[i], {
+          'stockQuantity': stock - detail.quantity,
+          'lastMutationOrderId': requestId.toString(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+      transaction.set(orderRef, orderData);
+      transaction.set(paymentRef, paymentData);
+      transaction.set(notificationRef, notificationData);
+      for (final item in items) {
+        final detail = OrderDetailModel(
+          orderId: requestId,
+          destinationId: order.destinationId,
+          ticketId: item['ticketId'] as String,
+          quantity: item['quantity'] as int,
+          unitPrice: (item['unitPrice'] as int).toDouble(),
+          subTotal: (item['subTotal'] as int).toDouble(),
+          ticketName: item['ticketName'] as String?,
+        );
+        transaction.set(
+          orderRef.collection('orderDetails').doc(detail.ticketId),
+          detail.toFirestore(),
+        );
+      }
+
+      return order.copyWith(
+        orderId: requestId,
+        firebaseUid: uid,
+        status: 'PAID',
+        totalAmount: totalAmount.toDouble(),
+        taxAmount: tax.toDouble(),
+        discountAmount: discount.toDouble(),
+        paymentMethod: 'DEMO',
+      );
+    });
+  }
+
+  Timestamp _parseVisitDate(String value) {
+    final parts = value.split('/');
+    if (parts.length != 3) {
+      throw StateError('Ngày khởi hành không hợp lệ.');
+    }
+
+    return Timestamp.fromDate(
+      DateTime(
+        int.parse(parts[2]),
+        int.parse(parts[1]),
+        int.parse(parts[0]),
+      ),
+    );
+  }
+
+  int _voucherDiscount(DocumentSnapshot<Map<String, dynamic>> voucher) {
+    final data = voucher.data();
+    final validFrom = data?['validFrom'];
+    final validUntil = data?['validUntil'];
+    final now = Timestamp.now();
+    if (!voucher.exists ||
+        data == null ||
+        data['status'] != 'ACTIVE' ||
+        validFrom is! Timestamp ||
+        validUntil is! Timestamp ||
+        validFrom.compareTo(now) > 0 ||
+        validUntil.compareTo(now) < 0) {
+      throw StateError('Mã giảm giá không hợp lệ hoặc đã hết hạn.');
+    }
+    final discount = (data['discountAmount'] as num?)?.toInt();
+    if (discount == null || discount <= 0) {
+      throw StateError('Giá trị mã giảm giá không hợp lệ.');
+    }
+    return discount;
+  }
+
+  String _ticketType(Map<String, dynamic> ticketData) {
+    final type = (ticketData['ticketType'] as String?)?.toUpperCase();
+    if (type == 'ADULT' || type == 'CHILD') return type!;
+    final name = (ticketData['ticketName'] as String?)?.toLowerCase() ?? '';
+    if (name.contains('người lớn') || name.contains('adult')) {
+      return 'ADULT';
+    }
+    if (name.contains('trẻ em') || name.contains('child')) {
+      return 'CHILD';
+    }
+    return '';
+  }
+
+  Future<void> cancelDemoOrder({
+    required String uid,
+    required int orderId,
+  }) async {
+    final orderRef = _firestore.collection('orders').doc(orderId.toString());
+    final paymentRef =
+        _firestore.collection('payments').doc(orderId.toString());
+    final notificationRef =
+        _firestore.collection('notifications').doc('$orderId-cancel');
+
+    await _firestore.runTransaction((transaction) async {
+      final orderSnapshot = await transaction.get(orderRef);
+      final paymentSnapshot = await transaction.get(paymentRef);
+      final orderData = orderSnapshot.data();
+      if (!orderSnapshot.exists ||
+          orderData == null ||
+          orderData['userId'] != uid ||
+          orderData['status'] != 'PAID' ||
+          orderData['inventoryReleased'] != false) {
+        throw StateError('Đơn không hợp lệ để hủy.');
+      }
+      if (!paymentSnapshot.exists ||
+          paymentSnapshot.data()?['mode'] != 'DEMO' ||
+          paymentSnapshot.data()?['status'] != 'SUCCESS' ||
+          paymentSnapshot.data()?['userId'] != uid) {
+        throw StateError('Thanh toán không hợp lệ để hoàn.');
+      }
+      final items = orderData['items'];
+      if (items is! List || items.isEmpty || items.length > 2) {
+        throw StateError('Dữ liệu đơn không hợp lệ.');
+      }
+      final ticketRefs = items
+          .whereType<Map>()
+          .map(
+            (item) => _firestore
+                .collection('tickets')
+                .doc(item['ticketId'].toString()),
+          )
+          .toList(growable: false);
+      if (ticketRefs.length != items.length) {
+        throw StateError('Dữ liệu vé không hợp lệ.');
+      }
+      final ticketSnapshots = await Future.wait(
+        ticketRefs.map(transaction.get),
+      );
+
+      for (var i = 0; i < items.length; i++) {
+        final item = items[i] as Map;
+        final ticket = ticketSnapshots[i];
+        final ticketData = ticket.data();
+        final quantity = (item['quantity'] as num?)?.toInt() ?? 0;
+        if (!ticket.exists || ticketData == null || quantity <= 0) {
+          throw StateError('Không thể hoàn tồn kho vé.');
+        }
+        final stock = (ticketData['stockQuantity'] as num?)?.toInt() ?? 0;
+        transaction.update(ticketRefs[i], {
+          'stockQuantity': stock + quantity,
+          'lastMutationOrderId': orderId.toString(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+
+      transaction.set(orderRef, {
+        ...orderData,
+        'status': 'CANCELLED',
+        'inventoryReleased': true,
+        'cancelledAt': FieldValue.serverTimestamp(),
+        'cancellationReason': 'Người dùng hủy đơn DEMO',
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      transaction.update(paymentRef, {
+        'status': 'REFUNDED',
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      transaction.set(notificationRef, {
+        'userId': uid,
+        'relatedOrderId': orderId,
+        'relatedOrderStatus': 'CANCELLED',
+        'relatedOrderItems': items,
+        'type': 'tour',
+        'title': 'Đơn DEMO đã được hủy',
+        'content': 'Tồn kho đã được hoàn và thanh toán mô phỏng đã hoàn.',
+        'isRead': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+}
