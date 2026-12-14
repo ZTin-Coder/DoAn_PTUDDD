@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:viet_du_ky/providers/auth_controller.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
+import 'package:viet_du_ky/utils/app_routes.dart';
 
 class RegisterView extends StatefulWidget {
   const RegisterView({super.key});
@@ -19,7 +20,6 @@ class _RegisterViewState extends State<RegisterView> {
   final TextEditingController _passwordController = TextEditingController();
   final TextEditingController _confirmPasswordController =
       TextEditingController();
-  final TextEditingController _adminKeyController = TextEditingController();
 
   bool _obscurePassword = true;
   bool _obscureConfirm = true;
@@ -40,7 +40,6 @@ class _RegisterViewState extends State<RegisterView> {
     _phoneController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
-    _adminKeyController.dispose();
     super.dispose();
   }
 
@@ -65,14 +64,14 @@ class _RegisterViewState extends State<RegisterView> {
     }
 
     final authCtrl = AuthController.instance;
+    if (authCtrl.isLoading) return;
+    authCtrl.setRegisterRoleMode(false);
     final result = await authCtrl.register(
       fullName: _fullNameController.text,
       email: _emailController.text,
       phone: _phoneController.text,
       password: _passwordController.text,
       confirmPassword: _confirmPasswordController.text,
-      adminKey:
-          authCtrl.isAdminRoleOnRegister ? _adminKeyController.text : null,
     );
 
     if (!mounted) return;
@@ -106,14 +105,96 @@ class _RegisterViewState extends State<RegisterView> {
       ),
     );
 
-    authCtrl.setLoginRoleMode(authCtrl.isAdminRoleOnRegister);
+    authCtrl.setLoginRoleMode(false);
     Navigator.pop(context);
+  }
+
+  Future<void> _handleGoogleLogin() async {
+    FocusScope.of(context).unfocus();
+    final authCtrl = AuthController.instance;
+    if (authCtrl.isLoading) return;
+
+    if (!_agreeTerms) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.error,
+          content: const Text(
+            'Vui lòng đồng ý với Điều khoản dịch vụ và Chính sách bảo mật.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final result = await authCtrl.loginWithGoogle();
+    if (!mounted) return;
+
+    if (!result.success || result.user == null) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.error,
+          content: Text(result.message),
+        ),
+      );
+      return;
+    }
+
+    Navigator.pushNamedAndRemoveUntil(
+      context,
+      result.user!.isAdmin ? AppRoutes.adminDashboard : AppRoutes.home,
+      (route) => false,
+    );
+  }
+
+  Widget _buildGoogleButton(AuthController authCtrl) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Expanded(child: Divider()),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(
+                'Hoặc',
+                style: GoogleFonts.beVietnamPro(
+                  fontSize: 12,
+                  color: AppColors.onSurfaceVariant,
+                ),
+              ),
+            ),
+            const Expanded(child: Divider()),
+          ],
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 50,
+          child: OutlinedButton.icon(
+            onPressed: authCtrl.isLoading ? null : _handleGoogleLogin,
+            icon: const Icon(Icons.account_circle_outlined, size: 22),
+            label: Text(
+              'Tiếp tục với Google',
+              style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w600),
+            ),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.primary,
+              backgroundColor: AppColors.surfaceContainerLowest,
+              side: BorderSide(color: AppColors.outlineVariant),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final authCtrl = AuthController.instance;
-    final isAdminRole = authCtrl.isAdminRoleOnRegister;
     final strength =
         authCtrl.evaluatePasswordStrength(_passwordController.text);
 
@@ -133,9 +214,9 @@ class _RegisterViewState extends State<RegisterView> {
               children: [
                 _buildIntroHeader(),
                 const SizedBox(height: 16),
-                _buildRoleSelectionCards(authCtrl, isAdminRole),
-                const SizedBox(height: 18),
-                _buildRegistrationFormCard(authCtrl, isAdminRole, strength),
+                _buildRegistrationFormCard(authCtrl, strength),
+                const SizedBox(height: 16),
+                _buildGoogleButton(authCtrl),
                 const SizedBox(height: 16),
                 _buildBackToLoginRow(context),
               ],
@@ -180,7 +261,9 @@ class _RegisterViewState extends State<RegisterView> {
                   offset: const Offset(-8, 0),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(999),
-                    onTap: () => Navigator.pop(context),
+                    onTap: AuthController.instance.isLoading
+              ? null
+              : () => Navigator.pop(context),
                     child: const SizedBox(
                       width: 44,
                       height: 44,
@@ -241,7 +324,7 @@ class _RegisterViewState extends State<RegisterView> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Chọn vai trò tham gia hệ sinh thái Việt Du Ký và nhận ngay ưu đãi thành viên mới.',
+          'Tạo tài khoản Lữ Khách để khám phá di sản và nhận ưu đãi thành viên mới.',
           style: GoogleFonts.beVietnamPro(
             fontSize: 13,
             height: 1.45,
@@ -252,179 +335,8 @@ class _RegisterViewState extends State<RegisterView> {
     );
   }
 
-  Widget _buildRoleSelectionCards(
-    AuthController authCtrl,
-    bool isAdminRole,
-  ) {
-    return Row(
-      children: [
-        Expanded(
-          child: GestureDetector(
-            onTap: () => authCtrl.setRegisterRoleMode(false),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: !isAdminRole
-                    ? AppColors.primary
-                    : AppColors.surfaceContainerLowest,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF104C3D).withOpacity(0.06),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: !isAdminRole
-                              ? Colors.white.withOpacity(0.18)
-                              : AppColors.secondaryContainer,
-                          shape: BoxShape.circle,
-                        ),
-                        alignment: Alignment.center,
-                        child: Icon(
-                          Icons.explore_rounded,
-                          size: 18,
-                          color:
-                              !isAdminRole ? Colors.white : AppColors.secondary,
-                        ),
-                      ),
-                      Icon(
-                        !isAdminRole
-                            ? Icons.check_circle_rounded
-                            : Icons.radio_button_unchecked_rounded,
-                        size: 20,
-                        color: !isAdminRole
-                            ? AppColors.secondaryFixed
-                            : AppColors.outline,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    'Lữ Khách',
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: !isAdminRole ? Colors.white : AppColors.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Đặt tour di sản & tích điểm Ký Sự',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 11,
-                      color: !isAdminRole
-                          ? AppColors.primaryFixed
-                          : AppColors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: GestureDetector(
-            onTap: () => authCtrl.setRegisterRoleMode(true),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: isAdminRole
-                    ? AppColors.primaryContainer
-                    : AppColors.surfaceContainerLowest,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF104C3D).withOpacity(0.06),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: isAdminRole
-                              ? Colors.white.withOpacity(0.18)
-                              : AppColors.tertiaryFixed,
-                          shape: BoxShape.circle,
-                        ),
-                        alignment: Alignment.center,
-                        child: Icon(
-                          Icons.admin_panel_settings_rounded,
-                          size: 18,
-                          color: isAdminRole
-                              ? AppColors.tertiaryFixed
-                              : AppColors.tertiary,
-                        ),
-                      ),
-                      Icon(
-                        isAdminRole
-                            ? Icons.check_circle_rounded
-                            : Icons.radio_button_unchecked_rounded,
-                        size: 20,
-                        color: isAdminRole
-                            ? AppColors.tertiaryFixed
-                            : AppColors.outline,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    'Quản Trị / Đối Tác',
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: isAdminRole ? Colors.white : AppColors.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Yêu cầu mã Admin Key cấp phép',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 11,
-                      color: isAdminRole
-                          ? AppColors.tertiaryFixed
-                          : AppColors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget _buildRegistrationFormCard(
     AuthController authCtrl,
-    bool isAdminRole,
     PasswordStrengthInfo strength,
   ) {
     Color strengthColor = AppColors.outlineVariant;
@@ -478,65 +390,6 @@ class _RegisterViewState extends State<RegisterView> {
             hint: 'VD: 0909 123 456',
             keyboardType: TextInputType.phone,
           ),
-
-          if (isAdminRole) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.tertiaryFixed.withOpacity(0.35),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.vpn_key_rounded,
-                        size: 16,
-                        color: AppColors.tertiary,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        'Mã số định danh quản trị (VIP Admin Key) *',
-                        style: GoogleFonts.beVietnamPro(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.onTertiaryFixed,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceContainerLowest,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: TextField(
-                      controller: _adminKeyController,
-                      textCapitalization: TextCapitalization.characters,
-                      style: GoogleFonts.beVietnamPro(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primary,
-                      ),
-                      decoration: InputDecoration(
-                        border: InputBorder.none,
-                        hintText: 'Nhập mã do HQ cấp (VD: VDK-ADM-2026)',
-                        hintStyle: GoogleFonts.beVietnamPro(
-                          fontSize: 12,
-                          color: AppColors.outline,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
 
           const SizedBox(height: 12),
 
@@ -710,9 +563,7 @@ class _RegisterViewState extends State<RegisterView> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Text(
-                          isAdminRole
-                              ? 'Xác Thực & Tạo Tài Khoản Quản Trị'
-                              : 'Hoàn Tất Đăng Ký',
+                          'Hoàn Tất Đăng Ký',
                           style: GoogleFonts.beVietnamPro(
                             fontSize: 14,
                             fontWeight: FontWeight.w700,
@@ -785,7 +636,9 @@ class _RegisterViewState extends State<RegisterView> {
           ),
         ),
         GestureDetector(
-          onTap: () => Navigator.pop(context),
+          onTap: AuthController.instance.isLoading
+              ? null
+              : () => Navigator.pop(context),
           child: Text(
             'Quay lại đăng nhập',
             style: GoogleFonts.beVietnamPro(

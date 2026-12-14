@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:viet_du_ky/models/user_model.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 class AuthRepository {
   AuthRepository({
@@ -11,6 +12,7 @@ class AuthRepository {
 
   final FirebaseAuth _auth;
   final FirebaseFirestore _firestore;
+  static Future<void>? _googleInit;
 
   Future<UserModel?> getProfile(String uid) async {
     final snapshot = await _firestore.collection('users').doc(uid).get();
@@ -96,6 +98,7 @@ class AuthRepository {
 
     await _firestore.collection('users').doc(uid).set({
       ...profile.toFirestore(),
+      'walletBalance': 0,
       'createdAt': now,
       'updatedAt': now,
     });
@@ -103,7 +106,14 @@ class AuthRepository {
     return (await getProfile(uid)) ?? profile;
   }
 
-  Future<void> logout() => _auth.signOut();
+  Future<void> logout() async {
+  await _auth.signOut();
+
+  if (_googleInit != null) {
+    await _googleInit;
+    await GoogleSignIn.instance.signOut();
+  }
+}
 
   Future<void> updateProfile({
     required String uid,
@@ -141,4 +151,72 @@ class AuthRepository {
       subRole: (data['subRole'] ?? 'TRAVELER') as String,
     );
   }
+  Future<UserModel> loginWithGoogle() async {
+  final google = GoogleSignIn.instance;
+
+  await (_googleInit ??= google.initialize());
+
+  final googleUser = await google.authenticate();
+  final idToken = googleUser.authentication.idToken;
+
+  if (idToken == null) {
+    throw StateError('Không lấy được Google ID Token.');
+  }
+
+  final credential = GoogleAuthProvider.credential(
+    idToken: idToken,
+  );
+
+  final result = await _auth.signInWithCredential(credential);
+  final user = result.user;
+
+  if (user == null) {
+    throw StateError('Đăng nhập Google thất bại.');
+  }
+
+  try {
+    final uid = user.uid;
+    final doc = _firestore.collection('users').doc(uid);
+
+    // Chỉ tạo hồ sơ nếu chưa tồn tại
+    await _firestore.runTransaction((transaction) async {
+      final snapshot = await transaction.get(doc);
+
+      if (!snapshot.exists) {
+        transaction.set(doc, {
+          'fullName': user.displayName ?? 'Lữ khách',
+          'email': user.email ?? '',
+          'phone': user.phoneNumber ?? '',
+          'avatarUrl': user.photoURL,
+          'role': 'TRAVELER',
+          'status': 'ACTIVE',
+          'userCode':
+              '#VDK-${DateTime.now().millisecondsSinceEpoch % 10000}',
+          'title': 'Hội viên Lữ Hành',
+          'memberTier': 'ĐỒNG',
+          'rewardPoints': 0,
+          'walletBalance': 0,
+          'subRole': 'TRAVELER',
+          'createdAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+    });
+
+    final profile = await getProfile(uid);
+
+    if (profile == null) {
+      throw StateError('Không tìm thấy hồ sơ người dùng.');
+    }
+
+    if (!profile.isActive) {
+      throw StateError('Tài khoản đang bị khóa.');
+    }
+
+    return profile;
+  } catch (_) {
+    await _auth.signOut();
+    rethrow;
+  }
+}
 }

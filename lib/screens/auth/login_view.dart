@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:viet_du_ky/providers/auth_controller.dart';
+import 'package:viet_du_ky/services/auth_service.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_routes.dart';
@@ -44,6 +45,7 @@ class _LoginViewState extends State<LoginView> {
   }
 
   void _switchRoleMode(bool isAdminMode) {
+    if (AuthController.instance.isLoading) return;
     AuthController.instance.setLoginRoleMode(isAdminMode);
     if (isAdminMode) {
       _identifierController.text = '';
@@ -65,7 +67,20 @@ class _LoginViewState extends State<LoginView> {
     );
 
     if (!mounted) return;
+    _handleLoginResult(result);
+  }
 
+  Future<void> _handleGoogleLogin() async {
+    FocusScope.of(context).unfocus();
+    final authCtrl = AuthController.instance;
+    if (authCtrl.isLoading || authCtrl.isAdminModeOnLogin) return;
+
+    final result = await authCtrl.loginWithGoogle();
+    if (!mounted) return;
+    _handleLoginResult(result);
+  }
+
+  void _handleLoginResult(AuthResult result) {
     if (!result.success || result.user == null) {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
@@ -233,6 +248,10 @@ class _LoginViewState extends State<LoginView> {
                   _buildRoleSegmentedToggle(isAdminMode),
                   const SizedBox(height: 18),
                   _buildLoginCard(authCtrl, isAdminMode),
+                  if (!isAdminMode) ...[
+                    const SizedBox(height: 14),
+                    _buildGoogleButton(authCtrl),
+                  ],
                   const SizedBox(height: 18),
                   _buildRegisterPrompt(context),
                   const SizedBox(height: 16),
@@ -686,6 +705,50 @@ class _LoginViewState extends State<LoginView> {
     );
   }
 
+  Widget _buildGoogleButton(AuthController authCtrl) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Expanded(child: Divider()),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(
+                'Hoặc',
+                style: GoogleFonts.beVietnamPro(
+                  fontSize: 12,
+                  color: AppColors.onSurfaceVariant,
+                ),
+              ),
+            ),
+            const Expanded(child: Divider()),
+          ],
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 50,
+          child: OutlinedButton.icon(
+            onPressed: authCtrl.isLoading ? null : _handleGoogleLogin,
+            icon: const Icon(Icons.account_circle_outlined, size: 22),
+            label: Text(
+              'Tiếp tục với Google',
+              style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w600),
+            ),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.primary,
+              backgroundColor: AppColors.surfaceContainerLowest,
+              side: BorderSide(color: AppColors.outlineVariant),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildRegisterPrompt(BuildContext context) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
@@ -698,7 +761,9 @@ class _LoginViewState extends State<LoginView> {
           ),
         ),
         GestureDetector(
-          onTap: () => Navigator.pushNamed(context, AppRoutes.register),
+          onTap: AuthController.instance.isLoading
+              ? null
+              : () => Navigator.pushNamed(context, AppRoutes.register),
           child: Text(
             'Đăng ký ngay',
             style: GoogleFonts.beVietnamPro(

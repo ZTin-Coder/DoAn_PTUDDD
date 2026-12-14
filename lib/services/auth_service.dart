@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:viet_du_ky/data/repositories/auth_repository.dart';
 import 'package:viet_du_ky/models/user_model.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 class AuthResult {
   final bool success;
@@ -152,4 +153,38 @@ class AuthService {
         return 'Không thể hoàn tất xác thực Firebase ($code).';
     }
   }
+  Future<AuthResult> loginWithGoogle() async {
+  try {
+    final user = await _repository.loginWithGoogle();
+
+    return AuthResult(
+      success: true,
+      message: 'Đăng nhập Google thành công!',
+      user: user,
+    );
+  } on GoogleSignInException catch (error) {
+    if (error.code == GoogleSignInExceptionCode.canceled) {
+      return const AuthResult(
+        success: false,
+        message: 'Bạn đã hủy đăng nhập Google.',
+      );
+    }
+
+    return AuthResult(
+      success: false,
+      message: error.toString(),
+    );
+  } on FirebaseAuthException catch (error) {
+    return AuthResult(
+      success: false,
+      message: _authError(error.code),
+    );
+  } catch (error) {
+    return AuthResult(
+      success: false,
+      message: error.toString(),
+    );
+  }
 }
+}
+

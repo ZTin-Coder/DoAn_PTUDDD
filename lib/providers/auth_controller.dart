@@ -116,6 +116,31 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  Future<AuthResult> loginWithGoogle() async {
+    if (_isLoading) {
+      return const AuthResult(
+        success: false,
+        message: 'Đang xử lý, vui lòng thử lại.',
+      );
+    }
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final result = await AuthService.instance.loginWithGoogle();
+      if (result.success && result.user != null) {
+        _currentUser = result.user;
+      } else {
+        _errorMessage = result.message;
+      }
+      return result;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
   Future<AuthResult> register({
     required String fullName,
     required String email,
