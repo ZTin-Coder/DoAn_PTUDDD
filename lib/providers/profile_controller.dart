@@ -59,13 +59,14 @@ class ProfileController extends ChangeNotifier {
     final uid = current?.firebaseUid;
     if (uid == null) return false;
 
-    await AuthService.instance.updateProfile(
+    final emailVerificationPending = await AuthService.instance.updateProfile(
       uid: uid,
       fullName: fullName.trim(),
       phone: phone.trim(),
+      email: email.trim(),
     );
     await AuthController.instance.refreshCurrentUser();
     notifyListeners();
-    return true;
+    return emailVerificationPending;
   }
 }

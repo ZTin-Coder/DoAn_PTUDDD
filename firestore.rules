@@ -429,9 +429,15 @@ function validNewTicketMutation(ticketId) {
           .hasOnly([
             'fullName',
             'phone',
+            'email',
             'avatarUrl',
             'updatedAt'
           ])
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys()
+           .hasAny(['email'])
+          || request.resource.data.email == request.auth.token.email
+        )
         && request.resource.data.role == resource.data.role
         && request.resource.data.status == resource.data.status;
 
