@@ -148,6 +148,15 @@ class DestinationRepository {
     return null;
   }
 
+  Future<String?> getDestinationNameByLegacyId(int destinationId) async {
+    final snapshot = await _firestore
+        .collection('destinations')
+        .doc(destinationId.toString())
+        .get();
+    final name = snapshot.data()?['name'];
+    return name is String && name.trim().isNotEmpty ? name.trim() : null;
+  }
+
   Future<List<DestinationImageModel>> getDestinationImages(
     int destinationId,
   ) async {

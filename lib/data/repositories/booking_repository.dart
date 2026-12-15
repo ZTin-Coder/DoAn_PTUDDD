@@ -248,6 +248,7 @@ class BookingRepository {
         'relatedOrderStatus': 'PAID',
         'relatedOrderItems': items,
         'type': 'tour',
+        'labelTag': 'Hành trình',
         'title': 'Đặt vé ${destinationName ?? 'hành trình'} thành công',
         'content': 'Đơn ${order.orderCode} đã được xác nhận mô phỏng.',
         'isRead': false,
@@ -389,6 +390,26 @@ class BookingRepository {
       final ticketSnapshots = await Future.wait(
         ticketRefs.map(transaction.get),
       );
+      final destinationId = (orderData['destinationId'] as num?)?.toInt();
+      var destinationName = orderData['destinationName'] as String?;
+      var destinationImage = orderData['destinationImage'] as String?;
+      if (destinationId != null &&
+          destinationId > 0 &&
+          ((destinationName?.trim().isEmpty ?? true) ||
+              (destinationImage?.trim().isEmpty ?? true))) {
+        final destinationSnapshot = await transaction.get(
+          _firestore.collection('destinations').doc(destinationId.toString()),
+        );
+        final destinationData = destinationSnapshot.data();
+        if (destinationData != null) {
+          if (destinationName?.trim().isEmpty ?? true) {
+            destinationName = destinationData['name'] as String?;
+          }
+          if (destinationImage?.trim().isEmpty ?? true) {
+            destinationImage = destinationData['coverImageUrl'] as String?;
+          }
+        }
+      }
 
       for (var i = 0; i < items.length; i++) {
         final item = items[i] as Map;
@@ -408,6 +429,10 @@ class BookingRepository {
 
       transaction.set(orderRef, {
         ...orderData,
+        if (destinationName != null && destinationName.trim().isNotEmpty)
+          'destinationName': destinationName.trim(),
+        if (destinationImage != null && destinationImage.trim().isNotEmpty)
+          'destinationImage': destinationImage.trim(),
         'status': 'CANCELLED',
         'inventoryReleased': true,
         'cancelledAt': FieldValue.serverTimestamp(),
@@ -420,11 +445,16 @@ class BookingRepository {
       });
       transaction.set(notificationRef, {
         'userId': uid,
+        'relatedDestinationId': orderData['destinationId'],
+        'destinationImage': destinationImage,
         'relatedOrderId': orderId,
         'relatedOrderStatus': 'CANCELLED',
         'relatedOrderItems': items,
         'type': 'tour',
-        'title': 'Đơn DEMO đã được hủy',
+        'labelTag': 'Hành trình',
+        'title': destinationName != null && destinationName.trim().isNotEmpty
+            ? 'Đặt vé ${destinationName.trim()} đã bị hủy'
+            : 'Đặt vé đã bị hủy',
         'content': 'Tồn kho đã được hoàn và thanh toán mô phỏng đã hoàn.',
         'isRead': false,
         'createdAt': FieldValue.serverTimestamp(),
