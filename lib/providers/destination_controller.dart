@@ -69,6 +69,9 @@ class DestinationController extends ChangeNotifier {
   Future<String?> loadDestinationImage(int destinationId) =>
       _repository.getDestinationImageByLegacyId(destinationId);
 
+  Future<String?> loadDestinationName(int destinationId) =>
+      _repository.getDestinationNameByLegacyId(destinationId);
+
   Future<void> loadFormMetadata() async {
     try {
       _provinces = await _repository.getProvinces();
@@ -99,6 +102,8 @@ class DestinationController extends ChangeNotifier {
     required String managerEmail,
     required bool isPublished,
     required bool isDraft,
+    List<int> thangLyTuong = const <int>[],
+    String? nhanMuaDep,
   }) async {
     await loadFormMetadata();
 
@@ -153,6 +158,8 @@ class DestinationController extends ChangeNotifier {
       managerEmail: managerEmail,
       isDraft: isDraft ? 1 : 0,
       coverImagePath: coverImagePath,
+      thangLyTuong: thangLyTuong,
+      nhanMuaDep: nhanMuaDep,
     );
 
     final allMedia = <String>[coverImagePath, ...galleryPaths];

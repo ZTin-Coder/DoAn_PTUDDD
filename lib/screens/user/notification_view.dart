@@ -17,6 +17,37 @@ import 'package:viet_du_ky/widgets/common/app_network_image.dart';
 class NotificationView extends StatefulWidget {
   const NotificationView({super.key});
 
+  static int? resolveDestinationId(
+    NotificationModel notification, {
+    OrderModel? order,
+    List<OrderDetailModel> details = const [],
+  }) {
+    final notificationDestId = notification.relatedDestinationId;
+    if (notificationDestId != null && notificationDestId > 0) {
+      return notificationDestId;
+    }
+    if (order != null && order.destinationId > 0) {
+      return order.destinationId;
+    }
+    for (final detail in details) {
+      if (detail.destinationId > 0) return detail.destinationId;
+    }
+    return null;
+  }
+
+  static String fallbackDialogTitle(NotificationModel notification) {
+    final cleanedTitle = notification.title
+        .replaceFirst('Đặt vé ', '')
+        .replaceFirst(' thành công', '')
+        .replaceFirst(' đã bị hủy', '')
+        .trim();
+    if (cleanedTitle.isNotEmpty &&
+        !cleanedTitle.toLowerCase().contains('demo')) {
+      return cleanedTitle;
+    }
+    return 'Chi tiết đơn đặt vé';
+  }
+
   @override
   State<NotificationView> createState() => _NotificationViewState();
 }
@@ -31,6 +62,7 @@ class _NotificationViewState extends State<NotificationView> {
 
   bool _isOpeningOrder = false;
   final Map<int, Future<String?>> _destinationImageFutures = {};
+  final Map<String, Future<String?>> _notificationDestinationNames = {};
 
   @override
   void initState() {
@@ -313,6 +345,9 @@ class _NotificationViewState extends State<NotificationView> {
         }
         if (n.labelTag == 'Kiểm duyệt' && n.relatedOrderId != null) {
           Navigator.pushNamed(context, AppRoutes.myTours, arguments: 'history');
+        } else if (n.relatedWalletTxId != null ||
+            n.labelTag == 'Ví Du Ký Pay') {
+          Navigator.pushNamed(context, AppRoutes.walletHistory);
         } else if (n.relatedOrderId != null) {
           await _showOrderDetails(n);
         } else if (n.relatedDestinationId != null) {
@@ -407,46 +442,19 @@ class _NotificationViewState extends State<NotificationView> {
               ],
             ),
             const SizedBox(height: 12),
-            Row(
+            Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (n.relatedDestinationId != null ||
-                    n.relatedDestinationImage != null) ...[
-                  _buildDestinationImage(
-                    imageUrl: n.relatedDestinationImage,
-                    destinationId: n.relatedDestinationId,
-                    width: 76,
-                    height: 76,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  const SizedBox(width: 12),
-                ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        n.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.beVietnamPro(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.onSurface,
-                        ),
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        n.content,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.beVietnamPro(
-                          fontSize: 12,
-                          height: 1.4,
-                          color: AppColors.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
+                _buildNotificationTitle(n),
+                const SizedBox(height: 5),
+                Text(
+                  n.content,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 12,
+                    height: 1.4,
+                    color: AppColors.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -552,6 +560,106 @@ class _NotificationViewState extends State<NotificationView> {
     );
   }
 
+  Widget _buildNotificationTitle(NotificationModel notification) {
+    final title = notification.title;
+    if (!title.toLowerCase().contains('demo') ||
+        notification.relatedOrderId == null) {
+      return Text(
+        title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: GoogleFonts.beVietnamPro(
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          color: AppColors.onSurface,
+        ),
+      );
+    }
+
+    final isCancelled = title.toLowerCase().contains('hủy');
+    final fallbackTitle =
+        isCancelled ? 'Đặt vé đã bị hủy' : 'Đặt vé thành công';
+    final futureKey =
+        '${notification.relatedOrderId}:${notification.relatedDestinationId}';
+    final destinationNameFuture = _notificationDestinationNames.putIfAbsent(
+      futureKey,
+      () => _loadNotificationDestinationName(notification),
+    );
+
+    return FutureBuilder<String?>(
+      future: destinationNameFuture,
+      builder: (context, snapshot) {
+        final destinationName = snapshot.data;
+        final resolvedTitle =
+            destinationName == null || destinationName.trim().isEmpty
+                ? fallbackTitle
+                : isCancelled
+                    ? 'Đặt vé $destinationName đã bị hủy'
+                    : 'Đặt vé $destinationName thành công';
+        return Text(
+          resolvedTitle,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: GoogleFonts.beVietnamPro(
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            color: AppColors.onSurface,
+          ),
+        );
+      },
+    );
+  }
+
+  Future<String?> _loadNotificationDestinationName(
+    NotificationModel notification,
+  ) async {
+    var destinationId = NotificationView.resolveDestinationId(notification);
+    if (destinationId == null && notification.relatedOrderId != null) {
+      final order = await BookingController.instance
+          .loadOrder(notification.relatedOrderId!);
+      if (order != null) {
+        final orderName = order.destinationName?.trim();
+        if (orderName != null && orderName.isNotEmpty) return orderName;
+        destinationId = NotificationView.resolveDestinationId(
+          notification,
+          order: order,
+        );
+        if (destinationId == null) {
+          final details = await BookingController.instance
+              .loadOrderDetails(notification.relatedOrderId!);
+          destinationId = NotificationView.resolveDestinationId(
+            notification,
+            order: order,
+            details: details,
+          );
+        }
+      }
+    }
+    if (destinationId == null) return null;
+    return DestinationController.instance.loadDestinationName(destinationId);
+  }
+
+  Future<String> _resolveOrderDialogTitle(
+    NotificationModel notification, {
+    required OrderModel order,
+    required int? destinationId,
+  }) async {
+    final orderName = order.destinationName?.trim();
+    if (orderName != null && orderName.isNotEmpty) return orderName;
+
+    if (destinationId != null) {
+      try {
+        final loadedName = await DestinationController.instance
+            .loadDestinationName(destinationId);
+        if (loadedName != null && loadedName.trim().isNotEmpty) {
+          return loadedName.trim();
+        }
+      } catch (_) {}
+    }
+
+    return NotificationView.fallbackDialogTitle(notification);
+  }
+
   Future<void> _showOrderDetails(NotificationModel notification) async {
     if (_isOpeningOrder) return;
     final orderId = notification.relatedOrderId;
@@ -569,12 +677,17 @@ class _NotificationViewState extends State<NotificationView> {
       final details =
           await BookingController.instance.loadOrderDetails(orderId);
       final payment = await BookingController.instance.loadPayment(orderId);
+      final destinationId = NotificationView.resolveDestinationId(
+        notification,
+        order: order,
+        details: details,
+      );
+      final destinationName = await _resolveOrderDialogTitle(
+        notification,
+        order: order,
+        destinationId: destinationId,
+      );
       if (!mounted) return;
-
-      final destinationName = order.destinationName ??
-          notification.title
-              .replaceFirst('Đặt vé ', '')
-              .replaceFirst(' thành công', '');
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => Dialog(
@@ -602,7 +715,7 @@ class _NotificationViewState extends State<NotificationView> {
                               order.destinationImage,
                               notification.relatedDestinationImage,
                             ]),
-                            destinationId: notification.relatedDestinationId,
+                            destinationId: destinationId,
                           ),
                           const DecoratedBox(
                             decoration: BoxDecoration(

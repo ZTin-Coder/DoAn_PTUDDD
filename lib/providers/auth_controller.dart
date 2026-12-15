@@ -6,6 +6,7 @@ import 'package:viet_du_ky/providers/home_controller.dart';
 import 'package:viet_du_ky/providers/favorite_controller.dart';
 import 'package:viet_du_ky/providers/review_controller.dart';
 import 'package:viet_du_ky/providers/notification_controller.dart';
+import 'package:viet_du_ky/providers/wallet_controller.dart';
 
 class PasswordStrengthInfo {
   final int score; // 0..4
@@ -182,6 +183,13 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  void updateLocalWalletBalance(double walletBalance) {
+    final current = _currentUser;
+    if (current == null || current.walletBalance == walletBalance) return;
+    _currentUser = current.copyWith(walletBalance: walletBalance);
+    notifyListeners();
+  }
+
   Future<void> logout() async {
     await AuthService.instance.clearSession();
     await HomeController.instance.cancelRealtime();
@@ -189,6 +197,7 @@ class AuthController extends ChangeNotifier {
     await ReviewController.instance.cancelRealtime();
     await BookingController.instance.cancelReviewHistory();
     await NotificationController.instance.cancelRealtime();
+    await WalletController.instance.cancelRealtime();
     _currentUser = null;
     _errorMessage = null;
     notifyListeners();

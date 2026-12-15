@@ -9,6 +9,7 @@ class AppNetworkImage extends StatelessWidget {
   final double? height;
   final BoxFit fit;
   final BorderRadius? borderRadius;
+  final Widget? fallbackWidget;
 
   const AppNetworkImage({
     super.key,
@@ -17,6 +18,7 @@ class AppNetworkImage extends StatelessWidget {
     this.height,
     this.fit = BoxFit.cover,
     this.borderRadius,
+    this.fallbackWidget,
   });
 
   @override
@@ -91,6 +93,7 @@ class AppNetworkImage extends StatelessWidget {
   }
 
   Widget _buildFallback() {
+    if (fallbackWidget != null) return fallbackWidget!;
     return Container(
       width: width,
       height: height,

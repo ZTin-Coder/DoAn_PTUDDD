@@ -17,6 +17,7 @@ class NotificationModel {
   final String category; // 'tour' | 'promo' | 'system'
   final String labelTag;
   final int? relatedOrderId;
+  final String? relatedWalletTxId;
   final String? ticketCode;
   final String? seatInfo;
   final String? voucherCode;
@@ -37,6 +38,7 @@ class NotificationModel {
     this.category = 'tour',
     this.labelTag = 'Hành trình',
     this.relatedOrderId,
+    this.relatedWalletTxId,
     this.ticketCode,
     this.seatInfo,
     this.voucherCode,
@@ -73,6 +75,8 @@ class NotificationModel {
     Map<String, dynamic> data,
   ) {
     final createdAt = data['createdAt'];
+    final category = (data['type'] ?? 'system') as String;
+    final storedLabelTag = data['labelTag'];
     return NotificationModel(
       firestoreId: documentId,
       notificationId:
@@ -86,9 +90,16 @@ class NotificationModel {
       isRead: data['isRead'] == true ? 1 : 0,
       createdAt:
           createdAt is Timestamp ? createdAt.toDate().toIso8601String() : '',
-      category: (data['type'] ?? 'system') as String,
-      labelTag: (data['labelTag'] ?? 'Hệ thống') as String,
+      category: category,
+      labelTag: storedLabelTag is String && storedLabelTag.isNotEmpty
+          ? storedLabelTag
+          : category == 'tour'
+              ? 'Hành trình'
+              : category == 'promo'
+                  ? 'Ưu đãi'
+                  : 'Hệ thống',
       relatedOrderId: (data['relatedOrderId'] as num?)?.toInt(),
+      relatedWalletTxId: data['relatedWalletTxId'] as String?,
       ticketCode: data['ticketCode'] as String?,
       seatInfo: data['seatInfo'] as String?,
       voucherCode: data['voucherCode'] as String?,
@@ -104,6 +115,7 @@ class NotificationModel {
       'relatedDestinationId': relatedDestinationId,
       'destinationImage': relatedDestinationImage,
       'relatedOrderId': relatedOrderId,
+      if (relatedWalletTxId != null) 'relatedWalletTxId': relatedWalletTxId,
       'type': category,
       'title': title,
       'content': content,

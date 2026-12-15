@@ -14,6 +14,7 @@ import 'package:viet_du_ky/utils/app_formatters.dart';
 import 'package:viet_du_ky/utils/app_routes.dart';
 import 'package:viet_du_ky/widgets/common/app_network_image.dart';
 import 'package:viet_du_ky/widgets/common/traveler_bottom_nav.dart';
+import 'package:viet_du_ky/widgets/common/user_avatar.dart';
 
 class HomeView extends StatefulWidget {
   const HomeView({super.key});
@@ -337,12 +338,9 @@ class _HomeViewState extends State<HomeView> {
                           color: AppColors.primaryFixed,
                           shape: BoxShape.circle,
                         ),
-                        child: AppNetworkImage(
-                          imageUrl:
-                              avatarUrl ?? AppConstants.profileMainAvatarUrl,
-                          width: 32,
-                          height: 32,
-                          borderRadius: BorderRadius.circular(999),
+                        child: UserAvatar(
+                          imageUrl: avatarUrl,
+                          size: 32,
                         ),
                       ),
                     ),

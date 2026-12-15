@@ -12,6 +12,8 @@ class AppRoutes {
   static const String bookingDetail = '/booking-detail';
   static const String checkout = '/checkout';
   static const String notifications = '/notifications';
+  static const String walletHistory = '/wallet-history';
+  static const String walletPaymentSimulation = '/wallet-payment-simulation';
   static const String writeReview = '/write-review';
   static const String adminDashboard = '/admin-dashboard';
   static const String tourManagement = '/tour-management';

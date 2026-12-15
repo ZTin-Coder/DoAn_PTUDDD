@@ -38,8 +38,6 @@ class AppConstants {
       'https://lh3.googleusercontent.com/aida-public/AB6AXuBc9yg7CfVziKbAu1RQYncvdXJQ2maL_FFrIRRAkPRp4btrjhDqioB9szv_wEC_ItTG5rnaSsa3DDbuNHG4u1OCIBd5IdumknlcFDHNxv9AAHUZwzZgb2sFtxGLM6_fzj4jwHkzG7mRolQ6epvYSd06RBIzEwA3znS3iR_Mx-ZODkLZ1O9GqaPXdAhlRq4MERXfl05dWD0T1HU97cmOCFFlnKq2SvylLjwDKxiJRu2TrIXCbb-PVGfQyQ';
   static const String defaultAvatarUrl =
       'https://lh3.googleusercontent.com/aida-public/AB6AXuADKfi079swPSnzHoSM7EQqag2p0t_M8MIx-QtJvrIlm4akHDjeO-sTBbMjNFJu2Mphcy4TXaryc2SdP60GgKzUOKbaRO-RIZ-qkcTEcJWwdoA96dv_vKb7WZmXigUomuqu4ihPpGdUbkormvZs5B0klwybhKer7d1PWcZFTBl0VFP3B-HmDQbEWXZ-nQ7_19YHQpkJGaSgiUfykRArYnuFoW0MT8IlnibUy4-Acp1_n5oZS5OT68xzag';
-  static const String profileMainAvatarUrl =
-      'https://lh3.googleusercontent.com/aida-public/AB6AXuCNL9SnQZKW5KDEgsGhrjuOBx4IwwxL9qRy9uI3GzEoA6SFcaLg-rgvG-FeEWXJFi4j-1Hq6c-foNDyhlSTfhHnEpo6tC04uHBYbz3h2KS8PDvrMmAwP2CUQhpCwWqVD15fNvM_K8e8wZiJB4kgNVzeNndS-5bJMUDqlGfblbcOmm1FQTPFcSOBHIAwju1raLEF26HOm9DX2L8K7uMWkDQGG9Hnvu60F2UNAAupVuNC9EjTUqkjRr1-HA';
   static const String adminAvatarUrl =
       'https://lh3.googleusercontent.com/aida-public/AB6AXuB2Vlj6r_32BWpFmXGCAu3KFGHYy7bcN3sEtZn7W4kioxCYwQz0ptdvRi_b2x-WVVb5XRoQvgj2iHCjsaIlh4rvhR2LDqHLpbbX2P31hR73_4m6NhY-x7X_8zioqYq4dHxf-KvsnV43ciDeRsRFOpBVimPilLASMiT9ft8rHH12xlajjhTuHbWXoHgxoGTDWrk_7JokkOVUkrAznMG-7edOmJVgUcZid9lvt4rhFmy1_Gkb2EGbsqLwBQ';
   static const String loginVignetteUrl =
