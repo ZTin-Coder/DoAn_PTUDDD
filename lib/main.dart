@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
@@ -30,6 +32,7 @@ import 'package:viet_du_ky/screens/admin/metadata_management_view.dart';
 import 'package:viet_du_ky/screens/auth/login_view.dart';
 import 'package:viet_du_ky/screens/auth/register_view.dart';
 import 'package:viet_du_ky/screens/booking/booking_detail_view.dart';
+import 'package:viet_du_ky/screens/booking/booking_payment_simulation_view.dart';
 import 'package:viet_du_ky/screens/booking/checkout_view.dart';
 import 'package:viet_du_ky/screens/destination/destination_detail_view.dart';
 import 'package:viet_du_ky/screens/destination/destination_review_view.dart';
@@ -48,6 +51,37 @@ Future<void> main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+
+  const enableAppCheck = bool.fromEnvironment('ENABLE_APP_CHECK');
+  const appCheckDebugToken = String.fromEnvironment('APP_CHECK_DEBUG_TOKEN');
+  if (enableAppCheck || appCheckDebugToken.isNotEmpty) {
+    try {
+      await FirebaseAppCheck.instance.activate(
+        providerAndroid: kDebugMode
+            ? AndroidDebugProvider(
+                debugToken:
+                    appCheckDebugToken.isEmpty ? null : appCheckDebugToken,
+              )
+            : const AndroidPlayIntegrityProvider(),
+        providerWeb: kDebugMode
+            ? WebDebugProvider(
+                debugToken:
+                    appCheckDebugToken.isEmpty ? null : appCheckDebugToken,
+              )
+            : null,
+      );
+      if (kDebugMode) {
+        FirebaseAppCheck.instance.getToken().catchError((Object error) {
+          debugPrint(
+            'App Check debug token chưa được đăng ký trên Firebase Console: $error',
+          );
+          return null;
+        });
+      }
+    } catch (error) {
+      debugPrint('Không thể kích hoạt Firebase App Check: $error');
+    }
+  }
 
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
@@ -236,6 +270,14 @@ class VietDuKyApp extends StatelessWidget {
         return _buildPageRoute(const BookingDetailView(), settings);
       case AppRoutes.checkout:
         return _buildPageRoute(const CheckoutView(), settings);
+      case AppRoutes.bookingPaymentSimulation:
+        final args = settings.arguments;
+        return _buildPageRoute(
+          args is BookingPaymentSimulationArgs
+              ? BookingPaymentSimulationView(args: args)
+              : const CheckoutView(),
+          settings,
+        );
       case AppRoutes.notifications:
         return _buildPageRoute(const NotificationView(), settings);
       case AppRoutes.walletHistory:

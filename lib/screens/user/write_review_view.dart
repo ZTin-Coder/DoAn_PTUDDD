@@ -8,7 +8,9 @@ import 'package:viet_du_ky/providers/destination_controller.dart';
 import 'package:viet_du_ky/providers/review_controller.dart';
 import 'package:viet_du_ky/models/destination_model.dart';
 import 'package:viet_du_ky/models/order_model.dart';
+import 'package:viet_du_ky/models/user_model.dart';
 import 'package:viet_du_ky/providers/auth_controller.dart';
+import 'package:viet_du_ky/services/review_moderation_service.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/widgets/common/app_network_image.dart';
@@ -22,6 +24,19 @@ class WriteReviewView extends StatefulWidget {
     required this.order,
     this.existingReview,
   });
+
+  static bool isOrderOwnedByUser(UserModel? user, OrderModel order) {
+    if (user == null) return false;
+    final currentUid = user.firebaseUid?.trim();
+    final orderUid = order.firebaseUid?.trim();
+    if (currentUid != null &&
+        currentUid.isNotEmpty &&
+        orderUid != null &&
+        orderUid.isNotEmpty) {
+      return currentUid == orderUid;
+    }
+    return user.userId != null && user.userId == order.userId;
+  }
 
   @override
   State<WriteReviewView> createState() => _WriteReviewViewState();
@@ -41,11 +56,6 @@ class _WriteReviewViewState extends State<WriteReviewView> {
   bool _isSubmitting = false;
   bool _isPicking = false;
   bool get _isEditing => widget.existingReview != null;
-  bool get _ownsOrder {
-    final uid = AuthController.instance.currentUser?.firebaseUid;
-    return uid != null && uid == widget.order.firebaseUid &&
-        widget.order.orderId != null && widget.order.status == 'COMPLETED';
-  }
 
   static const List<String> _tripTypes = [
     'Cặp đôi',
@@ -63,6 +73,14 @@ class _WriteReviewViewState extends State<WriteReviewView> {
 
   int get _targetDestId => widget.order.destinationId;
   int get _orderId => widget.order.orderId!;
+  bool get _isOwnedByCurrentUser => WriteReviewView.isOrderOwnedByUser(
+        AuthController.instance.currentUser,
+        widget.order,
+      );
+  bool get _canWriteReview =>
+      _isOwnedByCurrentUser &&
+      widget.order.orderId != null &&
+      widget.order.status.toUpperCase() == 'COMPLETED';
 
   @override
   void initState() {
@@ -89,7 +107,7 @@ class _WriteReviewViewState extends State<WriteReviewView> {
         debugPrint('Không tải được điểm đến: $error');
       }
       if (!mounted) return;
-      if (_ownsOrder) {
+      if (_canWriteReview) {
         try {
           final draft =
               await ReviewController.instance.loadSavedDraft(_orderId);
@@ -143,7 +161,9 @@ class _WriteReviewViewState extends State<WriteReviewView> {
   }
 
   Future<void> _handleSaveDraft() async {
-    if (!_ownsOrder) return;
+    if (!_canWriteReview) {
+      return;
+    }
     await ReviewController.instance
         .saveDraft(_orderId, _commentController.text);
     if (!mounted) return;
@@ -161,8 +181,8 @@ class _WriteReviewViewState extends State<WriteReviewView> {
 
   Future<void> _handleSubmitReview() async {
     if (_isSubmitting || _isPicking) return;
-    if (_commentController.text.trim().length < 10 ||
-        _commentController.text.trim().length > 1000) {
+    final trimmedComment = _commentController.text.trim();
+    if (trimmedComment.length < 10 || trimmedComment.length > 1000) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
@@ -178,10 +198,17 @@ class _WriteReviewViewState extends State<WriteReviewView> {
 
     setState(() => _isSubmitting = true);
     try {
-      if (!_ownsOrder) {
+      if (!_isOwnedByCurrentUser) {
         throw StateError('Chuyến đi không thuộc tài khoản của bạn.');
       }
-      await ReviewController.instance.submitReview(
+      if (widget.order.orderId == null ||
+          widget.order.status.toUpperCase() != 'COMPLETED') {
+        throw StateError('Chỉ có thể đánh giá các chuyến đi đã hoàn thành.');
+      }
+      final destinationName =
+          DestinationController.instance.selectedDestination?.name ??
+              widget.order.destinationName;
+      final moderation = await ReviewController.instance.submitReview(
         destinationId: _targetDestId,
         orderId: _orderId,
         overallRating: _overallRating,
@@ -193,30 +220,122 @@ class _WriteReviewViewState extends State<WriteReviewView> {
         imagePaths: _attachedImages,
         tripType: _selectedTripType,
         existing: widget.existingReview,
-        destinationName: widget.order.destinationName,
+        destinationName: destinationName,
       );
 
       if (!mounted) return;
+      final successMsg = _isEditing
+          ? (moderation.status == 'APPROVED'
+              ? 'Đánh giá chỉnh sửa đã qua kiểm duyệt AI và đang chờ duyệt lại!'
+              : 'Đã gửi kiểm duyệt lại! Quản trị viên sẽ xem xét sớm.')
+          : (moderation.status == 'APPROVED'
+              ? 'Đánh giá đã qua kiểm duyệt AI và đang chờ quản trị viên phê duyệt!'
+              : 'Đã gửi đánh giá! Hệ thống đã chuyển quản trị viên kiểm tra thêm.');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
           backgroundColor: AppColors.secondary,
           content: Text(
-            _isEditing ? 'Đã gửi kiểm duyệt lại.' : 'Đã gửi đánh giá! Vui lòng chờ quản trị viên kiểm duyệt.',
+            successMsg,
             style: GoogleFonts.beVietnamPro(fontSize: 12),
           ),
         ),
       );
       Navigator.pop(context, true);
+    } on ReviewModerationException catch (e) {
+      if (!mounted) return;
+      await _showModerationRejectedDialog(e.result);
     } catch (error) {
       if (!mounted) return;
+      final cleanError = error.toString().replaceFirst('Bad state: ', '');
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         backgroundColor: AppColors.error,
-        content: Text('Không thể gửi đánh giá: $error'),
+        content: Text('Không thể gửi đánh giá: $cleanError'),
       ));
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
+  }
+
+  Future<void> _showModerationRejectedDialog(ModerationResult result) async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            const Icon(
+              Icons.gpp_bad_outlined,
+              color: AppColors.error,
+              size: 24,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Đánh giá chưa đạt tiêu chuẩn',
+                style: GoogleFonts.beVietnamPro(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.error,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              result.reason,
+              style: GoogleFonts.beVietnamPro(
+                fontSize: 13,
+                height: 1.45,
+                color: AppColors.onSurface,
+              ),
+            ),
+            if (result.violationLabels.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final label in result.violationLabels)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.errorContainer,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        label,
+                        style: GoogleFonts.beVietnamPro(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.onErrorContainer,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
+            onPressed: () => Navigator.pop(context),
+            child: Text(
+              'Chỉnh sửa đánh giá',
+              style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -847,8 +966,10 @@ class _WriteReviewViewState extends State<WriteReviewView> {
                     : const Icon(Icons.send_rounded, size: 18),
                 label: Text(
                   _isSubmitting
-                      ? 'Đang gửi đánh giá...'
-                      : (_isEditing ? 'Gửi kiểm duyệt lại' : 'Gửi đánh giá chờ duyệt'),
+                      ? 'Đang kiểm duyệt AI & gửi...'
+                      : (_isEditing
+                          ? 'Gửi kiểm duyệt lại'
+                          : 'Gửi đánh giá chờ duyệt'),
                   style: GoogleFonts.beVietnamPro(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,

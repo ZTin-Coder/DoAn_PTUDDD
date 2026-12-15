@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:viet_du_ky/models/order_detail_model.dart';
 import 'package:viet_du_ky/models/order_model.dart';
 import 'package:viet_du_ky/models/payment_model.dart';
+import 'package:viet_du_ky/models/wallet_transaction_model.dart';
 import 'package:viet_du_ky/services/booking_pricing.dart';
 
 class BookingRepository {
@@ -60,6 +61,7 @@ class BookingRepository {
     required String uid,
     required OrderModel order,
     required List<OrderDetailModel> details,
+    String? sourceAccount,
   }) async {
     final orderRef = _firestore.collection('orders').doc(requestId.toString());
     final paymentRef =
@@ -188,7 +190,10 @@ class BookingRepository {
       if (order.pointsUsed == 500 && availablePoints < 500) {
         throw StateError('Không đủ điểm thưởng.');
       }
-      if (order.paymentMethod != 'DEMO') {
+      const allowedMethods = {'DEMO', 'BANK_QR', 'BANK_CARD'};
+      final normalizedMethod =
+          (order.paymentMethod ?? 'DEMO').trim().toUpperCase();
+      if (!allowedMethods.contains(normalizedMethod)) {
         throw StateError('Chỉ hỗ trợ thanh toán mô phỏng.');
       }
       if (order.pointsUsed != 0) {
@@ -220,6 +225,7 @@ class BookingRepository {
         ..['bookingDate'] = _parseVisitDate(order.bookingDate)
         ..['visitDate'] = _parseVisitDate(order.bookingDate)
         ..['paymentMode'] = 'DEMO'
+        ..['paymentMethod'] = normalizedMethod
         ..['voucherCode'] = normalizedVoucher
         ..['taxAmount'] = tax
         ..['discountAmount'] = discount
@@ -230,7 +236,7 @@ class BookingRepository {
       final paymentData = PaymentModel(
         orderId: requestId,
         firebaseUid: uid,
-        paymentMethod: 'DEMO',
+        paymentMethod: normalizedMethod,
         amount: totalAmount.toDouble(),
         transactionId: 'DEMO-$requestId',
         status: 'SUCCESS',
@@ -240,6 +246,13 @@ class BookingRepository {
         ..['createdAt'] = FieldValue.serverTimestamp()
         ..['updatedAt'] = FieldValue.serverTimestamp()
         ..['paymentDate'] = FieldValue.serverTimestamp();
+      if (sourceAccount != null && sourceAccount.trim().isNotEmpty) {
+        paymentData['sourceAccount'] = sourceAccount.trim();
+      }
+      final methodNote = (normalizedMethod == WalletTransactionModel.methodBankQr ||
+              normalizedMethod == WalletTransactionModel.methodBankCard)
+          ? ' qua ${WalletTransactionModel.methodLabelFor(normalizedMethod)}'
+          : '';
       final notificationData = {
         'userId': uid,
         'relatedDestinationId': order.destinationId,
@@ -250,7 +263,8 @@ class BookingRepository {
         'type': 'tour',
         'labelTag': 'Hành trình',
         'title': 'Đặt vé ${destinationName ?? 'hành trình'} thành công',
-        'content': 'Đơn ${order.orderCode} đã được xác nhận mô phỏng.',
+        'content':
+            'Đơn ${order.orderCode} đã được xác nhận mô phỏng$methodNote.',
         'isRead': false,
         'createdAt': FieldValue.serverTimestamp(),
       };
@@ -291,7 +305,7 @@ class BookingRepository {
         totalAmount: totalAmount.toDouble(),
         taxAmount: tax.toDouble(),
         discountAmount: discount.toDouble(),
-        paymentMethod: 'DEMO',
+        paymentMethod: normalizedMethod,
       );
     });
   }

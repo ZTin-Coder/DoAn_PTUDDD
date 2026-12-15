@@ -12,7 +12,9 @@ import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
 import 'package:viet_du_ky/utils/app_routes.dart';
+import 'package:viet_du_ky/services/weather_service.dart';
 import 'package:viet_du_ky/widgets/common/app_network_image.dart';
+import 'package:viet_du_ky/widgets/common/destination_weather_widgets.dart';
 import 'package:viet_du_ky/widgets/common/traveler_bottom_nav.dart';
 import 'package:viet_du_ky/widgets/common/user_avatar.dart';
 
@@ -763,318 +765,17 @@ class _HomeViewState extends State<HomeView> {
             itemBuilder: (context, index) {
               final dest = destinations[index];
               final isFav = favCtrl.isFavorite(dest.destinationId ?? -1);
-              return _buildDestinationHeroCard(dest, isFav);
+              return _HomeDestinationHeroCard(
+                key: ValueKey(dest.destinationId ?? dest.name),
+                destination: dest,
+                isFavorite: isFav,
+                onOpen: () => _openDestinationDetail(dest),
+                onToggleFavorite: () => _handleToggleFavorite(dest),
+                onQuickBook: () => _quickBookDestination(dest),
+              );
             },
           ),
       ],
-    );
-  }
-
-  Widget _buildDestinationHeroCard(DestinationModel dest, bool isFav) {
-    return GestureDetector(
-      onTap: () => _openDestinationDetail(dest),
-      child: Container(
-        decoration: BoxDecoration(
-          color: AppColors.surfaceContainerLowest,
-          borderRadius: BorderRadius.circular(28),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF104C3D).withOpacity(0.06),
-              blurRadius: 24,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Image Header
-            SizedBox(
-              height: 205,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  AppNetworkImage(
-                    imageUrl: dest.coverImagePath ?? AppConstants.haLongCardUrl,
-                    fit: BoxFit.cover,
-                  ),
-                  Container(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.bottomCenter,
-                        end: Alignment.topCenter,
-                        colors: [
-                          Colors.black.withOpacity(0.55),
-                          Colors.transparent,
-                          Colors.black.withOpacity(0.18),
-                        ],
-                      ),
-                    ),
-                  ),
-                  // Top Left UNESCO / Category Badge
-                  Positioned(
-                    top: 12,
-                    left: 12,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: dest.isUnesco == 1
-                            ? AppColors.tertiaryFixed
-                            : AppColors.secondaryContainer,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            dest.isUnesco == 1
-                                ? Icons.verified_rounded
-                                : Icons.eco_rounded,
-                            size: 13,
-                            color: dest.isUnesco == 1
-                                ? AppColors.onTertiaryFixed
-                                : AppColors.onSecondaryContainer,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            dest.isUnesco == 1
-                                ? 'Di sản UNESCO'
-                                : (dest.categoryName ?? 'Khám phá'),
-                            style: GoogleFonts.beVietnamPro(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: dest.isUnesco == 1
-                                  ? AppColors.onTertiaryFixed
-                                  : AppColors.onSecondaryContainer,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                  // Top Right Favorite Heart Button
-                  Positioned(
-                    top: 12,
-                    right: 12,
-                    child: GestureDetector(
-                      onTap: () => _handleToggleFavorite(dest),
-                      child: Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.92),
-                          shape: BoxShape.circle,
-                        ),
-                        alignment: Alignment.center,
-                        child: Icon(
-                          isFav
-                              ? Icons.favorite_rounded
-                              : Icons.favorite_border_rounded,
-                          size: 20,
-                          color: isFav ? AppColors.error : AppColors.onSurface,
-                        ),
-                      ),
-                    ),
-                  ),
-
-                  // Bottom Left Province & Duration Pill
-                  Positioned(
-                    bottom: 12,
-                    left: 12,
-                    right: 12,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.location_on_rounded,
-                              size: 15,
-                              color: AppColors.secondaryFixed,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              dest.provinceName ?? 'Việt Nam',
-                              style: GoogleFonts.beVietnamPro(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ],
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.55),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            dest.duration,
-                            style: GoogleFonts.beVietnamPro(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // Card Body
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          dest.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.beVietnamPro(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.onSurface,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.tertiaryFixed.withOpacity(0.55),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.star_rounded,
-                              size: 15,
-                              color: AppColors.starGold,
-                            ),
-                            const SizedBox(width: 3),
-                            Text(
-                              dest.avgRating.toStringAsFixed(1),
-                              style: GoogleFonts.beVietnamPro(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.onTertiaryFixed,
-                              ),
-                            ),
-                            Text(
-                              ' (${dest.reviewCount})',
-                              style: GoogleFonts.beVietnamPro(
-                                fontSize: 11,
-                                color: AppColors.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    dest.summary,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 13,
-                      color: AppColors.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Giá trọn gói từ',
-                            style: GoogleFonts.beVietnamPro(
-                              fontSize: 11,
-                              color: AppColors.outline,
-                            ),
-                          ),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.baseline,
-                            textBaseline: TextBaseline.alphabetic,
-                            children: [
-                              Text(
-                                AppFormatters.formatPriceSymbol(dest.basePrice),
-                                style: GoogleFonts.beVietnamPro(
-                                  fontSize: 19,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.primary,
-                                ),
-                              ),
-                              Text(
-                                '/khách',
-                                style: GoogleFonts.beVietnamPro(
-                                  fontSize: 11,
-                                  color: AppColors.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      SizedBox(
-                        height: 40,
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: dest.isSoldOut
-                                ? AppColors.surfaceContainerHigh
-                                : AppColors.primary,
-                            foregroundColor: dest.isSoldOut
-                                ? AppColors.outline
-                                : AppColors.onPrimary,
-                            elevation: 0,
-                            padding: const EdgeInsets.symmetric(horizontal: 18),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                          ),
-                          onPressed: dest.isSoldOut
-                              ? () => _openDestinationDetail(dest)
-                              : () => _quickBookDestination(dest),
-                          child: Text(
-                            dest.isSoldOut ? 'Hết chỗ' : 'Đặt Tour Ngay',
-                            style: GoogleFonts.beVietnamPro(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -1134,6 +835,432 @@ class _HomeViewState extends State<HomeView> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _HomeDestinationHeroCard extends StatefulWidget {
+  const _HomeDestinationHeroCard({
+    super.key,
+    required this.destination,
+    required this.isFavorite,
+    required this.onOpen,
+    required this.onToggleFavorite,
+    required this.onQuickBook,
+  });
+
+  final DestinationModel destination;
+  final bool isFavorite;
+  final VoidCallback onOpen;
+  final VoidCallback onToggleFavorite;
+  final VoidCallback onQuickBook;
+
+  @override
+  State<_HomeDestinationHeroCard> createState() =>
+      _HomeDestinationHeroCardState();
+}
+
+class _HomeDestinationHeroCardState extends State<_HomeDestinationHeroCard> {
+  Future<CurrentWeather>? _weatherFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadWeather();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HomeDestinationHeroCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.destination.latitude != widget.destination.latitude ||
+        oldWidget.destination.longitude != widget.destination.longitude) {
+      _loadWeather();
+    }
+  }
+
+  void _loadWeather() {
+    final latitude = widget.destination.latitude;
+    final longitude = widget.destination.longitude;
+    _weatherFuture = latitude == null || longitude == null
+        ? null
+        : WeatherService.instance.getCurrentWeather(latitude, longitude);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dest = widget.destination;
+    final isFav = widget.isFavorite;
+
+    return FutureBuilder<CurrentWeather>(
+      future: _weatherFuture,
+      builder: (context, snapshot) {
+        final weather = snapshot.data;
+        final seasonBadge = buildDestinationSeasonBadge(dest, weather);
+
+        return GestureDetector(
+          onTap: widget.onOpen,
+          child: Container(
+            decoration: BoxDecoration(
+              color: AppColors.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(28),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF104C3D).withOpacity(0.06),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: 205,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      AppNetworkImage(
+                        imageUrl:
+                            dest.coverImagePath ?? AppConstants.haLongCardUrl,
+                        fit: BoxFit.cover,
+                      ),
+                      Container(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.bottomCenter,
+                            end: Alignment.topCenter,
+                            colors: [
+                              Colors.black.withOpacity(0.55),
+                              Colors.transparent,
+                              Colors.black.withOpacity(0.18),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 12,
+                        left: 12,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: dest.isUnesco == 1
+                                ? AppColors.tertiaryFixed
+                                : AppColors.secondaryContainer,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                dest.isUnesco == 1
+                                    ? Icons.verified_rounded
+                                    : Icons.eco_rounded,
+                                size: 13,
+                                color: dest.isUnesco == 1
+                                    ? AppColors.onTertiaryFixed
+                                    : AppColors.onSecondaryContainer,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                dest.isUnesco == 1
+                                    ? 'Di sản UNESCO'
+                                    : (dest.categoryName ?? 'Khám phá'),
+                                style: GoogleFonts.beVietnamPro(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: dest.isUnesco == 1
+                                      ? AppColors.onTertiaryFixed
+                                      : AppColors.onSecondaryContainer,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 12,
+                        right: 12,
+                        child: GestureDetector(
+                          onTap: widget.onToggleFavorite,
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withOpacity(0.92),
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              isFav
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              size: 20,
+                              color:
+                                  isFav ? AppColors.error : AppColors.onSurface,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        bottom: 12,
+                        left: 12,
+                        right: 12,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.location_on_rounded,
+                                    size: 15,
+                                    color: AppColors.secondaryFixed,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      dest.provinceName ?? 'Việt Nam',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.beVietnamPro(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (weather != null) ...[
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withOpacity(0.55),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      weather.displayText,
+                                      style: GoogleFonts.beVietnamPro(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                ] else if (snapshot.hasError) ...[
+                                  Tooltip(
+                                    message: 'Không thể tải dữ liệu thời tiết.',
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withOpacity(0.55),
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                      ),
+                                      child: const Icon(
+                                        Icons.cloud_off_outlined,
+                                        size: 13,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withOpacity(0.55),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    dest.duration,
+                                    style: GoogleFonts.beVietnamPro(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              dest.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.beVietnamPro(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.onSurface,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.tertiaryFixed.withOpacity(0.55),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.star_rounded,
+                                  size: 15,
+                                  color: AppColors.starGold,
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  dest.avgRating.toStringAsFixed(1),
+                                  style: GoogleFonts.beVietnamPro(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.onTertiaryFixed,
+                                  ),
+                                ),
+                                Text(
+                                  ' (${dest.reviewCount})',
+                                  style: GoogleFonts.beVietnamPro(
+                                    fontSize: 11,
+                                    color: AppColors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        dest.summary,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.beVietnamPro(
+                          fontSize: 13,
+                          color: AppColors.onSurfaceVariant,
+                        ),
+                      ),
+                      if (seasonBadge != null) ...[
+                        const SizedBox(height: 6),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: seasonBadge,
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Giá trọn gói từ',
+                                style: GoogleFonts.beVietnamPro(
+                                  fontSize: 11,
+                                  color: AppColors.outline,
+                                ),
+                              ),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Text(
+                                    AppFormatters.formatPriceSymbol(
+                                      dest.basePrice,
+                                    ),
+                                    style: GoogleFonts.beVietnamPro(
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.primary,
+                                    ),
+                                  ),
+                                  Text(
+                                    '/khách',
+                                    style: GoogleFonts.beVietnamPro(
+                                      fontSize: 11,
+                                      color: AppColors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          SizedBox(
+                            height: 40,
+                            child: ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: dest.isSoldOut
+                                    ? AppColors.surfaceContainerHigh
+                                    : AppColors.primary,
+                                foregroundColor: dest.isSoldOut
+                                    ? AppColors.outline
+                                    : AppColors.onPrimary,
+                                elevation: 0,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 18),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                              onPressed: dest.isSoldOut
+                                  ? widget.onOpen
+                                  : widget.onQuickBook,
+                              child: Text(
+                                dest.isSoldOut ? 'Hết chỗ' : 'Đặt Tour Ngay',
+                                style: GoogleFonts.beVietnamPro(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
