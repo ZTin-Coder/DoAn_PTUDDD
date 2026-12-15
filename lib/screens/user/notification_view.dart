@@ -300,8 +300,16 @@ class _NotificationViewState extends State<NotificationView> {
   ) {
     return GestureDetector(
       onTap: () async {
-        if (n.unread && n.notificationId != null) {
-          notifCtrl.markAsRead(n.notificationId!);
+        if (n.unread && n.documentId != null) {
+          try {
+            await notifCtrl.markAsRead(n.documentId!);
+          } catch (error) {
+            if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Không thể đánh dấu đã đọc: $error')),
+            );
+            return;
+          }
+          if (!mounted) return;
         }
         if (n.labelTag == 'Kiểm duyệt' && n.relatedOrderId != null) {
           Navigator.pushNamed(context, AppRoutes.myTours, arguments: 'history');

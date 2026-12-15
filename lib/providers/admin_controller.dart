@@ -377,8 +377,17 @@ class AdminController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> refreshModerationReviews() async {
+    final admin = AuthController.instance.currentUser;
+    if (admin == null || !admin.isActive || !AuthController.instance.isAdmin) {
+      throw StateError('Bạn không có quyền kiểm duyệt.');
+    }
+    _moderationReviews = await _adminRepository.getReviewsForModeration();
+    notifyListeners();
+  }
+
   Future<void> moderateReview(
-    int reviewId,
+    ReviewModel review,
     String nextStatus, {
     String? reason,
   }) async {
@@ -390,7 +399,8 @@ class AdminController extends ChangeNotifier {
       throw StateError('Bạn không có quyền kiểm duyệt đánh giá.');
     }
     await _adminRepository.moderateReview(
-      reviewId: reviewId,
+      review: review,
+      adminUid: admin.firebaseUid!,
       status: nextStatus,
       reason: reason,
     );

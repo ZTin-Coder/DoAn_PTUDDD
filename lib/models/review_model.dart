@@ -2,6 +2,10 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 class ReviewModel {
   final int? reviewId;
+  final String? firestoreId;
+  final int revision;
+  final int moderationVersion;
+  String? get documentId => firestoreId ?? reviewId?.toString();
   final int destinationId;
   final int userId;
   final String? firebaseUid;
@@ -35,6 +39,9 @@ class ReviewModel {
 
   const ReviewModel({
     this.reviewId,
+    this.firestoreId,
+    this.revision = 0,
+    this.moderationVersion = 0,
     required this.destinationId,
     required this.userId,
     this.firebaseUid,
@@ -112,6 +119,9 @@ class ReviewModel {
     final updatedAt = data['updatedAt'];
     return ReviewModel(
       reviewId: (data['legacyId'] as num?)?.toInt() ?? int.tryParse(documentId),
+      firestoreId: documentId,
+      revision: (data['revision'] as num?)?.toInt() ?? 0,
+      moderationVersion: (data['moderationVersion'] as num?)?.toInt() ?? 0,
       destinationId: (data['destinationId'] as num?)?.toInt() ?? 0,
       userId: 0,
       firebaseUid: data['userId'] as String?,
@@ -147,6 +157,8 @@ class ReviewModel {
   Map<String, dynamic> toFirestore() {
     return {
       'legacyId': reviewId,
+      'revision': revision,
+      'moderationVersion': moderationVersion,
       'destinationId': destinationId,
       'userId': firebaseUid,
       'userName': userFullName,

@@ -6,6 +6,7 @@ import 'package:viet_du_ky/providers/destination_controller.dart';
 import 'package:viet_du_ky/providers/favorite_controller.dart';
 import 'package:viet_du_ky/providers/review_controller.dart';
 import 'package:viet_du_ky/models/destination_model.dart';
+import 'package:viet_du_ky/models/review_model.dart';
 import 'package:viet_du_ky/services/directions_service.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
@@ -29,20 +30,21 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
   int _selectedGalleryIndex = 0;
   bool _isDescriptionExpanded = false;
   bool _isOpeningDirections = false;
+  late final int? _targetDestinationId;
 
   @override
   void initState() {
     super.initState();
+    _targetDestinationId = widget.destinationId ?? DestinationController.instance.selectedDestination?.destinationId;
     DestinationController.instance.addListener(_onChanged);
     FavoriteController.instance.addListener(_onChanged);
     ReviewController.instance.addListener(_onChanged);
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final targetId = widget.destinationId ??
-          DestinationController.instance.selectedDestination?.destinationId ??
-          1;
+      final targetId = _targetDestinationId;
+      if (!mounted || targetId == null) return;
       await DestinationController.instance.openDestinationDetail(targetId);
-      await ReviewController.instance.loadReviewsForDestination(targetId);
+      if (mounted) await ReviewController.instance.loadReviewsForDestination(targetId);
     });
   }
 
@@ -103,28 +105,25 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
     final favCtrl = FavoriteController.instance;
     final reviewCtrl = ReviewController.instance;
 
-    final dest = destCtrl.selectedDestination ??
-        const DestinationModel(
-          destinationId: 1,
-          provinceId: 1,
-          categoryId: 1,
-          name: 'Vịnh Hạ Long',
-          summary: 'Hạ Long Serenity Cruises 3N2Đ',
-          description:
-              'Thả mình theo làn nước ngọc bích trứ danh của Vịnh Hạ Long, băng qua hàng ngàn tháp đá vôi triệu năm uy nghi vươn giữa trời mây.',
-          address: 'Vịnh Hạ Long, Quảng Ninh',
-          openingHours: '06:00 - 22:00',
-          latitude: 20.9101,
-          longitude: 107.1839,
-          avgRating: 5.0,
-          reviewCount: 3,
-          createdAt: '',
-          updatedAt: '',
-          basePrice: 1450000,
-          duration: '3 ngày 2 đêm',
-          coverImagePath: AppConstants.haLongHeroUrl,
-          provinceName: 'Quảng Ninh',
-        );
+    final dest = destCtrl.selectedDestination;
+    if (destCtrl.isLoading || dest == null ||
+        (_targetDestinationId == null || dest.destinationId != _targetDestinationId) ||
+        destCtrl.errorMessage != null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Chi tiết địa danh')),
+        body: Center(child: destCtrl.isLoading
+            ? const CircularProgressIndicator()
+            : Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(destCtrl.errorMessage ?? 'Không tìm thấy địa danh.'),
+                TextButton(onPressed: () async {
+                  final id = _targetDestinationId;
+                  if (id == null) return;
+                  await destCtrl.openDestinationDetail(id);
+                  if (mounted) await reviewCtrl.loadReviewsForDestination(id);
+                }, child: const Text('Thử lại')),
+              ])),
+      );
+    }
 
     final galleryUrls = <String>[
       dest.coverImagePath ?? AppConstants.haLongHeroUrl,
@@ -419,7 +418,8 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
                   ),
                   const SizedBox(width: 3),
                   Text(
-                    dest.avgRating.toStringAsFixed(1),
+                    _reviewCountText(dest) == '0' || _reviewCountText(dest) == '…'
+                        ? '—' : ReviewController.instance.visibleAverage.toStringAsFixed(1),
                     style: GoogleFonts.beVietnamPro(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
@@ -427,7 +427,7 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
                     ),
                   ),
                   Text(
-                    ' (${dest.reviewCount} đánh giá)',
+                    ' (${_reviewCountText(dest)} đánh giá)',
                     style: GoogleFonts.beVietnamPro(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -736,11 +736,20 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
     );
   }
 
+  String _reviewCountText(DestinationModel dest) {
+    final ctrl = ReviewController.instance;
+    if (!ctrl.isForDestination(dest.destinationId) || ctrl.isLoading ||
+        ctrl.errorMessage != null) return '…';
+    return '${ctrl.allVisibleReviews.length}';
+  }
+
   Widget _buildReviewPreviewSection(
     DestinationModel dest,
     ReviewController reviewCtrl,
   ) {
-    final reviews = reviewCtrl.reviews;
+    final List<ReviewModel> reviews = reviewCtrl.isForDestination(dest.destinationId)
+        ? reviewCtrl.allVisibleReviews : const [];
+    final loading = !reviewCtrl.isForDestination(dest.destinationId) || reviewCtrl.isLoading;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -761,7 +770,7 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Cảm nhận từ Lữ khách (${dest.reviewCount})',
+                'Cảm nhận từ Lữ khách (${_reviewCountText(dest)})',
                 style: GoogleFonts.beVietnamPro(
                   fontSize: 16,
                   fontWeight: FontWeight.w700,
@@ -786,7 +795,12 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
             ],
           ),
           const SizedBox(height: 12),
-          if (reviews.isEmpty)
+          if (loading)
+            const Center(child: CircularProgressIndicator())
+          else if (reviewCtrl.errorMessage != null)
+            TextButton(onPressed: () => reviewCtrl.loadReviewsForDestination(dest.destinationId!),
+                child: Text('${reviewCtrl.errorMessage} • Thử lại'))
+          else if (reviews.isEmpty)
             Text(
               'Chưa có nhận xét nào. Hãy trải nghiệm và chia sẻ cảm nhận đầu tiên!',
               style: GoogleFonts.beVietnamPro(

@@ -25,9 +25,9 @@ class NotificationRepository {
   }
 
   Future<void> markAsRead({
-    required int notificationId,
+    required String notificationId,
   }) async {
-    await _firestore.collection('notifications').doc('$notificationId').update({
+    await _firestore.collection('notifications').doc(notificationId).update({
       'isRead': true,
       'updatedAt': FieldValue.serverTimestamp(),
     });

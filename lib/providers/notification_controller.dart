@@ -79,7 +79,7 @@ class NotificationController extends ChangeNotifier {
     );
   }
 
-  Future<void> markAsRead(int notificationId) async {
+  Future<void> markAsRead(String notificationId) async {
     final uid = AuthController.instance.currentUser?.firebaseUid;
     if (uid == null) return;
     await _repository.markAsRead(

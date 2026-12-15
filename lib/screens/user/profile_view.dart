@@ -760,7 +760,7 @@ class _ProfileViewState extends State<ProfileView> {
           _buildMenuTile(
             icon: Icons.rate_review_outlined,
             title: 'Viết Ký Sự & Đánh giá hành trình',
-            subtitle: 'Đánh giá chuyến đã hoàn thành, nhận điểm khi được duyệt',
+            subtitle: 'Đánh giá chuyến đã hoàn thành, theo dõi kiểm duyệt',
             onTap: () => Navigator.pushNamed(
               context,
               AppRoutes.myTours,

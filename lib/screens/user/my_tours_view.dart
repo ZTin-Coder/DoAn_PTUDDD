@@ -5,6 +5,7 @@ import 'package:viet_du_ky/providers/booking_controller.dart';
 import 'package:viet_du_ky/providers/favorite_controller.dart';
 import 'package:viet_du_ky/models/destination_model.dart';
 import 'package:viet_du_ky/models/order_model.dart';
+import 'package:viet_du_ky/screens/user/write_review_view.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
@@ -747,6 +748,16 @@ class _MyToursViewState extends State<MyToursView> {
   }
 
   Widget _buildHistoryTab(List<OrderModel> orders) {
+    final booking = BookingController.instance;
+    if (booking.isLoadingOrders) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (booking.reviewHistoryError != null) {
+      return Column(children: [
+        Text(booking.reviewHistoryError!),
+        TextButton(onPressed: booking.loadMyOrders, child: const Text('Tải lại')),
+      ]);
+    }
     if (orders.isEmpty) {
       return _buildEmptyState(
         icon: Icons.history_rounded,
@@ -900,7 +911,7 @@ class _MyToursViewState extends State<MyToursView> {
                   ),
                 ),
               ],
-              if (isCompleted && review == null && order.orderId != null) ...[
+              if (isCompleted && (review == null || review.status == 'HIDDEN') && order.orderId != null) ...[
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
@@ -915,10 +926,11 @@ class _MyToursViewState extends State<MyToursView> {
                       ),
                     ),
                     onPressed: () async {
-                      await Navigator.pushNamed(
+                      await Navigator.push(
                         context,
-                        AppRoutes.writeReview,
-                        arguments: order,
+                        MaterialPageRoute(builder: (_) => WriteReviewView(
+                          order: order, existingReview: review,
+                        )),
                       );
                       if (mounted) {
                         await BookingController.instance.loadMyOrders();
@@ -926,7 +938,7 @@ class _MyToursViewState extends State<MyToursView> {
                     },
                     icon: const Icon(Icons.star_outline_rounded, size: 17),
                     label: Text(
-                      'Viết đánh giá (+100 điểm khi duyệt)',
+                      review == null ? 'Viết đánh giá' : 'Chỉnh sửa và gửi duyệt lại',
                       style: GoogleFonts.beVietnamPro(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,

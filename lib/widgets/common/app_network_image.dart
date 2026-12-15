@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 
@@ -25,6 +26,21 @@ class AppNetworkImage extends StatelessWidget {
 
     if (path.isEmpty) {
       child = _buildFallback();
+    } else if (path.startsWith('vdkimg:')) {
+      // Small review thumbnail stored with the review; no Cloud Storage required.
+      try {
+        if (path.length > 120007) throw const FormatException('Ảnh quá lớn');
+        child = Image.memory(
+          base64Decode(path.substring(7)),
+          cacheWidth: 640,
+          width: width,
+          height: height,
+          fit: fit,
+          errorBuilder: (_, __, ___) => _buildFallback(),
+        );
+      } catch (_) {
+        child = _buildFallback();
+      }
     } else if (path.startsWith('http://') || path.startsWith('https://')) {
       child = Image.network(
         path,

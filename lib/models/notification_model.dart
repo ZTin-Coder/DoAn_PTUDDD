@@ -2,6 +2,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 class NotificationModel {
   final int? notificationId;
+  final String? firestoreId;
+  String? get documentId => firestoreId ?? notificationId?.toString();
   final int userId;
   final String? firebaseUid;
   final int? relatedDestinationId;
@@ -23,6 +25,7 @@ class NotificationModel {
 
   const NotificationModel({
     this.notificationId,
+    this.firestoreId,
     required this.userId,
     this.firebaseUid,
     this.relatedDestinationId,
@@ -71,6 +74,7 @@ class NotificationModel {
   ) {
     final createdAt = data['createdAt'];
     return NotificationModel(
+      firestoreId: documentId,
       notificationId:
           (data['legacyId'] as num?)?.toInt() ?? int.tryParse(documentId),
       userId: 0,

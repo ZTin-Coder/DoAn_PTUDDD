@@ -1,4 +1,6 @@
 import 'dart:ui';
+import 'dart:convert';
+import 'package:viet_du_ky/models/review_model.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
@@ -13,10 +15,12 @@ import 'package:viet_du_ky/widgets/common/app_network_image.dart';
 
 class WriteReviewView extends StatefulWidget {
   final OrderModel order;
+  final ReviewModel? existingReview;
 
   const WriteReviewView({
     super.key,
     required this.order,
+    this.existingReview,
   });
 
   @override
@@ -35,6 +39,13 @@ class _WriteReviewViewState extends State<WriteReviewView> {
   String _selectedTripType = 'Cặp đôi';
   final List<String> _attachedImages = [];
   bool _isSubmitting = false;
+  bool _isPicking = false;
+  bool get _isEditing => widget.existingReview != null;
+  bool get _ownsOrder {
+    final uid = AuthController.instance.currentUser?.firebaseUid;
+    return uid != null && uid == widget.order.firebaseUid &&
+        widget.order.orderId != null && widget.order.status == 'COMPLETED';
+  }
 
   static const List<String> _tripTypes = [
     'Cặp đôi',
@@ -56,6 +67,19 @@ class _WriteReviewViewState extends State<WriteReviewView> {
   @override
   void initState() {
     super.initState();
+    final old = widget.existingReview;
+    if (old != null) {
+      _commentController.text = old.comment;
+      _overallRating = old.rating.clamp(1, 5).toInt();
+      _sceneryRating = old.sceneryRating.clamp(1.0, 5.0).toDouble();
+      _serviceRating = old.serviceRating.clamp(1.0, 5.0).toDouble();
+      _foodRating = old.foodRating.clamp(1.0, 5.0).toDouble();
+      _safetyRating = old.safetyRating.clamp(1.0, 5.0).toDouble();
+      if (_tripTypes.contains(old.tripType)) _selectedTripType = old.tripType;
+      _attachedImages.addAll(old.imageList.where((s) =>
+          (s.startsWith('vdkimg:') && s.length <= 120007) ||
+          (s.startsWith('https://') && s.length <= 2048)).take(2));
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       try {
@@ -65,11 +89,12 @@ class _WriteReviewViewState extends State<WriteReviewView> {
         debugPrint('Không tải được điểm đến: $error');
       }
       if (!mounted) return;
-      if (AuthController.instance.currentUser?.userId == widget.order.userId) {
+      if (_ownsOrder) {
         try {
           final draft =
               await ReviewController.instance.loadSavedDraft(_orderId);
-          if (draft.isNotEmpty && mounted && _commentController.text.isEmpty) {
+          if (draft.isNotEmpty && mounted && (_commentController.text.isEmpty ||
+              _commentController.text == widget.existingReview?.comment)) {
             _commentController.text = draft;
           }
         } catch (error) {
@@ -87,13 +112,24 @@ class _WriteReviewViewState extends State<WriteReviewView> {
   }
 
   Future<void> _pickGalleryImage() async {
+    if (_isPicking || _attachedImages.length >= 2) return;
+    setState(() => _isPicking = true);
     try {
       final XFile? file = await _picker.pickImage(
         source: ImageSource.gallery,
-        imageQuality: 80,
+        imageQuality: 55,
+        maxWidth: 640,
+        maxHeight: 640,
       );
       if (file != null && mounted) {
-        setState(() => _attachedImages.add(file.path));
+        if (await file.length() > 90000) {
+          throw StateError('Ảnh vượt 90 KB sau khi thu nhỏ. Hãy chọn ảnh nhỏ hơn.');
+        }
+        final bytes = await file.readAsBytes();
+        if (bytes.length > 90000) throw StateError('Ảnh vượt 90 KB.');
+        if (mounted && _attachedImages.length < 2) {
+          setState(() => _attachedImages.add('vdkimg:${base64Encode(bytes)}'));
+        }
       }
     } catch (error) {
       if (mounted) {
@@ -101,12 +137,13 @@ class _WriteReviewViewState extends State<WriteReviewView> {
           SnackBar(content: Text('Không thể chọn ảnh: $error')),
         );
       }
+    } finally {
+      if (mounted) setState(() => _isPicking = false);
     }
   }
 
   Future<void> _handleSaveDraft() async {
-    if (AuthController.instance.currentUser?.userId != widget.order.userId)
-      return;
+    if (!_ownsOrder) return;
     await ReviewController.instance
         .saveDraft(_orderId, _commentController.text);
     if (!mounted) return;
@@ -123,14 +160,15 @@ class _WriteReviewViewState extends State<WriteReviewView> {
   }
 
   Future<void> _handleSubmitReview() async {
-    if (_isSubmitting) return;
-    if (_commentController.text.trim().length < 10) {
+    if (_isSubmitting || _isPicking) return;
+    if (_commentController.text.trim().length < 10 ||
+        _commentController.text.trim().length > 1000) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
           backgroundColor: AppColors.error,
           content: Text(
-            'Vui lòng chia sẻ cảm nhận tối thiểu 10 ký tự để gửi đánh giá.',
+            'Vui lòng nhập cảm nhận từ 10 đến 1000 ký tự.',
             style: GoogleFonts.beVietnamPro(fontSize: 12),
           ),
         ),
@@ -140,7 +178,7 @@ class _WriteReviewViewState extends State<WriteReviewView> {
 
     setState(() => _isSubmitting = true);
     try {
-      if (AuthController.instance.currentUser?.userId != widget.order.userId) {
+      if (!_ownsOrder) {
         throw StateError('Chuyến đi không thuộc tài khoản của bạn.');
       }
       await ReviewController.instance.submitReview(
@@ -154,6 +192,8 @@ class _WriteReviewViewState extends State<WriteReviewView> {
         comment: _commentController.text,
         imagePaths: _attachedImages,
         tripType: _selectedTripType,
+        existing: widget.existingReview,
+        destinationName: widget.order.destinationName,
       );
 
       if (!mounted) return;
@@ -162,7 +202,7 @@ class _WriteReviewViewState extends State<WriteReviewView> {
           behavior: SnackBarBehavior.floating,
           backgroundColor: AppColors.secondary,
           content: Text(
-            'Đã gửi đánh giá! Vui lòng chờ quản trị viên kiểm duyệt.',
+            _isEditing ? 'Đã gửi kiểm duyệt lại.' : 'Đã gửi đánh giá! Vui lòng chờ quản trị viên kiểm duyệt.',
             style: GoogleFonts.beVietnamPro(fontSize: 12),
           ),
         ),
@@ -213,6 +253,11 @@ class _WriteReviewViewState extends State<WriteReviewView> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _buildRewardBanner(),
+                if (_isEditing) ...[
+                  const SizedBox(height: 12),
+                  Text('Lý do bị ẩn: ${widget.existingReview?.moderationNote ?? 'Chưa có lý do'}',
+                      style: const TextStyle(color: AppColors.error)),
+                ],
                 const SizedBox(height: 14),
                 _buildDestinationInfoCard(dest),
                 const SizedBox(height: 8),
@@ -289,7 +334,7 @@ class _WriteReviewViewState extends State<WriteReviewView> {
                       ),
                     ),
                     Text(
-                      'Viết Ký Sự & Đánh Giá',
+                      _isEditing ? 'Chỉnh sửa đánh giá' : 'Viết Ký Sự & Đánh Giá',
                       style: GoogleFonts.beVietnamPro(
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
@@ -334,7 +379,7 @@ class _WriteReviewViewState extends State<WriteReviewView> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Đánh giá sẽ được kiểm duyệt. Bạn nhận +100 điểm Ký Sự khi được duyệt lần đầu!',
+              'Đánh giá sẽ được công khai sau khi quản trị viên duyệt.',
               style: GoogleFonts.beVietnamPro(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
@@ -624,6 +669,7 @@ class _WriteReviewViewState extends State<WriteReviewView> {
               borderRadius: BorderRadius.circular(16),
             ),
             child: TextField(
+              maxLength: 1000,
               controller: _commentController,
               maxLines: 5,
               style: GoogleFonts.beVietnamPro(
@@ -658,20 +704,23 @@ class _WriteReviewViewState extends State<WriteReviewView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Hình ảnh kỷ niệm hành trình (${_attachedImages.length}/5)',
+            'Hình ảnh kỷ niệm hành trình (${_attachedImages.length}/2)',
             style: GoogleFonts.beVietnamPro(
               fontSize: 14,
               fontWeight: FontWeight.w700,
               color: AppColors.primary,
             ),
           ),
+          const SizedBox(height: 4),
+          const Text('Tối đa 2 ảnh thu nhỏ, 90 KB/ảnh sau khi nén.',
+              style: TextStyle(fontSize: 11)),
           const SizedBox(height: 10),
           SizedBox(
             height: 82,
             child: ListView(
               scrollDirection: Axis.horizontal,
               children: [
-                if (_attachedImages.length < 5)
+                if (_attachedImages.length < 2 && !_isPicking)
                   GestureDetector(
                     onTap: _pickGalleryImage,
                     child: Container(
@@ -799,7 +848,7 @@ class _WriteReviewViewState extends State<WriteReviewView> {
                 label: Text(
                   _isSubmitting
                       ? 'Đang gửi đánh giá...'
-                      : 'Gửi đánh giá chờ duyệt',
+                      : (_isEditing ? 'Gửi kiểm duyệt lại' : 'Gửi đánh giá chờ duyệt'),
                   style: GoogleFonts.beVietnamPro(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
