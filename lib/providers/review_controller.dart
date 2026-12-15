@@ -5,6 +5,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:viet_du_ky/data/repositories/review_repository.dart';
 import 'package:viet_du_ky/models/review_model.dart';
+import 'package:viet_du_ky/services/review_moderation_service.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/providers/auth_controller.dart';
 
@@ -31,6 +32,8 @@ class ReviewController extends ChangeNotifier {
       _allVisibleReviews.fold<int>(0, (sum, r) => sum + r.rating) / _allVisibleReviews.length;
 
   final ReviewRepository _repository = ReviewRepository();
+  final ReviewModerationService _moderationService =
+      ReviewModerationService.instance;
 
   Future<void> loadReviewsForDestination(
     int destinationId, {
@@ -114,7 +117,7 @@ class ReviewController extends ChangeNotifier {
     await prefs.remove(key);
   }
 
-  Future<void> submitReview({
+  Future<ModerationResult> submitReview({
     required int destinationId,
     required int orderId,
     required int overallRating,
@@ -134,6 +137,11 @@ class ReviewController extends ChangeNotifier {
     }
     final uid = user.firebaseUid!;
 
+    final moderation = await _moderationService.checkReview(comment);
+    if (moderation.status == 'REJECTED') {
+      throw ReviewModerationException(moderation);
+    }
+
     final now = DateTime.now().toIso8601String();
     final review = ReviewModel(
       destinationId: destinationId,
@@ -145,6 +153,7 @@ class ReviewController extends ChangeNotifier {
       imagePath: imagePaths.join(','),
       visitDate: now.split('T').first,
       status: 'PENDING',
+      moderationNote: null,
       createdAt: now,
       updatedAt: now,
       sceneryRating: sceneryRating,
@@ -165,6 +174,7 @@ class ReviewController extends ChangeNotifier {
     } catch (error) {
       debugPrint('Không thể xóa nháp: $error');
     }
+    return moderation;
   }
 
   Future<void> cancelRealtime() async {

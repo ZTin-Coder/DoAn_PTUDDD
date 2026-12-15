@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:viet_du_ky/data/repositories/voucher_repository.dart';
 import 'package:viet_du_ky/models/order_model.dart';
+import 'package:viet_du_ky/models/wallet_transaction_model.dart';
 import 'package:viet_du_ky/services/booking_service.dart';
 import 'package:viet_du_ky/providers/auth_controller.dart';
 import 'package:viet_du_ky/providers/booking_controller.dart';
@@ -14,7 +15,7 @@ class PaymentController extends ChangeNotifier {
 
   String? _appliedVoucherCode;
   bool _useRewardPoints = false;
-  String _selectedPaymentMethod = 'DEMO';
+  String _selectedPaymentMethod = WalletTransactionModel.methodBankQr;
   bool _isProcessing = false;
   String? _errorMessage;
   int? _pendingOrderId;
@@ -84,7 +85,7 @@ class PaymentController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<OrderModel?> confirmAndPay() async {
+  Future<OrderModel?> confirmAndPay({String? sourceAccount}) async {
     _isProcessing = true;
     _errorMessage = null;
     notifyListeners();
@@ -123,6 +124,7 @@ class PaymentController extends ChangeNotifier {
         voucherDiscountOverride: _appliedVoucherCode == null
             ? 0
             : _voucherDiscounts[_appliedVoucherCode] ?? 0,
+        sourceAccount: sourceAccount,
       );
 
       // Đồng bộ toàn bộ dữ liệu liên quan sau khi tạo đơn thành công

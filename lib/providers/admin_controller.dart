@@ -405,6 +405,8 @@ class AdminController extends ChangeNotifier {
       reason: reason,
     );
     _moderationReviews = await _adminRepository.getReviewsForModeration();
+    await loadManagedTours();
+    await HomeController.instance.loadHomeData();
     _activityLogs = [];
     notifyListeners();
   }

@@ -4,7 +4,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:viet_du_ky/providers/auth_controller.dart';
 import 'package:viet_du_ky/providers/booking_controller.dart';
 import 'package:viet_du_ky/providers/payment_controller.dart';
-import 'package:viet_du_ky/models/order_model.dart';
+import 'package:viet_du_ky/models/wallet_transaction_model.dart';
+import 'package:viet_du_ky/screens/booking/booking_payment_simulation_view.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
@@ -22,10 +23,16 @@ class _CheckoutViewState extends State<CheckoutView> {
 
   static const List<Map<String, dynamic>> _paymentMethods = [
     {
-      'code': 'DEMO',
-      'title': 'Thanh toán mô phỏng',
-      'subtitle': 'Không phát sinh giao dịch thực hoặc thu tiền.',
-      'icon': Icons.science_rounded,
+      'code': WalletTransactionModel.methodBankQr,
+      'title': 'Chuyển khoản / Quét mã QR',
+      'subtitle': 'Quét mã VietQR theo số tiền • Miễn phí (DEMO)',
+      'icon': Icons.qr_code_2_rounded,
+    },
+    {
+      'code': WalletTransactionModel.methodBankCard,
+      'title': 'Thẻ ngân hàng / Thẻ quốc tế',
+      'subtitle': 'ATM nội địa, Visa, Mastercard • Miễn phí (DEMO)',
+      'icon': Icons.credit_card_rounded,
     },
   ];
 
@@ -53,19 +60,18 @@ class _CheckoutViewState extends State<CheckoutView> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _handleConfirmPayment() async {
+  Future<void> _handleProceedToPayment() async {
+    final bookingCtrl = BookingController.instance;
     final payCtrl = PaymentController.instance;
-    final createdOrder = await payCtrl.confirmAndPay();
+    final breakdown = payCtrl.currentBreakdown;
 
-    if (!mounted) return;
-
-    if (createdOrder == null) {
+    if (bookingCtrl.bookingDestination == null || breakdown.finalTotal <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
           backgroundColor: AppColors.error,
           content: Text(
-            payCtrl.errorMessage ?? 'Không thể hoàn tất giao dịch đặt tour.',
+            'Không thể tiếp tục thanh toán vì thông tin đặt tour chưa hợp lệ.',
             style: GoogleFonts.beVietnamPro(fontSize: 12),
           ),
         ),
@@ -73,108 +79,31 @@ class _CheckoutViewState extends State<CheckoutView> {
       return;
     }
 
-    _showBookingSuccessDialog(createdOrder);
-  }
+    final selectedMethod = payCtrl.selectedPaymentMethod;
+    final method = (selectedMethod == WalletTransactionModel.methodBankQr ||
+            selectedMethod == WalletTransactionModel.methodBankCard)
+        ? selectedMethod
+        : WalletTransactionModel.methodBankQr;
+    if (payCtrl.selectedPaymentMethod != method) {
+      payCtrl.selectPaymentMethod(method);
+    }
 
-  void _showBookingSuccessDialog(OrderModel order) {
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => Dialog(
-        backgroundColor: AppColors.surfaceContainerLowest,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-        child: Padding(
-          padding: const EdgeInsets.all(22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 64,
-                height: 64,
-                decoration: const BoxDecoration(
-                  color: AppColors.secondaryContainer,
-                  shape: BoxShape.circle,
-                ),
-                alignment: Alignment.center,
-                child: const Icon(
-                  Icons.check_circle_rounded,
-                  size: 40,
-                  color: AppColors.secondary,
-                ),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                'Đặt Tour Thành Công!',
-                style: GoogleFonts.beVietnamPro(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.primary,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Mã đặt chỗ ${order.orderCode} đã được lưu vào Firebase. Bạn được cộng +150 điểm Ký Sự Ngọc Bích!',
-                textAlign: TextAlign.center,
-                style: GoogleFonts.beVietnamPro(
-                  fontSize: 12,
-                  height: 1.45,
-                  color: AppColors.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Column(
-                  children: [
-                    _buildSummaryInfoRow('Mã đơn:', order.orderCode),
-                    const SizedBox(height: 4),
-                    _buildSummaryInfoRow('Ngày khởi hành:', order.bookingDate),
-                    const SizedBox(height: 4),
-                    _buildSummaryInfoRow('Số khách:', order.guestSummaryText),
-                    const SizedBox(height: 4),
-                    _buildSummaryInfoRow(
-                      'Tổng thanh toán:',
-                      AppFormatters.formatCurrency(order.totalAmount),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
-              SizedBox(
-                width: double.infinity,
-                height: 46,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: AppColors.onPrimary,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    Navigator.pushNamedAndRemoveUntil(
-                      context,
-                      AppRoutes.myTours,
-                      (route) => false,
-                    );
-                  },
-                  child: Text(
-                    'Xem Vé Điện Tử Trong Tour Của Tôi',
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+    final suffix = DateTime.now().millisecondsSinceEpoch % 1000000;
+    final transactionCode = 'VDKTOUR$suffix';
+    final guestSummary = bookingCtrl.childCount > 0
+        ? '${bookingCtrl.adultCount} Lớn, ${bookingCtrl.childCount} Trẻ em'
+        : '${bookingCtrl.adultCount} Người lớn';
+
+    await Navigator.pushNamed(
+      context,
+      AppRoutes.bookingPaymentSimulation,
+      arguments: BookingPaymentSimulationArgs(
+        paymentMethod: method,
+        amount: breakdown.finalTotal.round(),
+        transactionCode: transactionCode,
+        destinationName: bookingCtrl.bookingDestination!.name,
+        bookingDate: bookingCtrl.departureDate,
+        guestSummary: guestSummary,
       ),
     );
   }
@@ -505,13 +434,36 @@ class _CheckoutViewState extends State<CheckoutView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Phương thức thanh toán',
-            style: GoogleFonts.beVietnamPro(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: AppColors.primary,
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Phương thức thanh toán (DEMO)',
+                style: GoogleFonts.beVietnamPro(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primary,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.secondaryContainer,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  'Trực tuyến',
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.onSecondaryContainer,
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
           ..._paymentMethods.map((m) {
@@ -779,7 +731,7 @@ class _CheckoutViewState extends State<CheckoutView> {
                       ),
                     ),
                     onPressed:
-                        payCtrl.isProcessing ? null : _handleConfirmPayment,
+                        payCtrl.isProcessing ? null : _handleProceedToPayment,
                     icon: payCtrl.isProcessing
                         ? const SizedBox(
                             width: 18,
@@ -793,7 +745,7 @@ class _CheckoutViewState extends State<CheckoutView> {
                     label: Text(
                       payCtrl.isProcessing
                           ? 'Đang xử lý...'
-                          : 'Xác Nhận Đặt Tour',
+                          : 'Tiếp Tục Thanh Toán',
                       style: GoogleFonts.beVietnamPro(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,

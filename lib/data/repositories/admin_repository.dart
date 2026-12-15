@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:viet_du_ky/models/order_model.dart';
 import 'package:viet_du_ky/models/payment_model.dart';
 import 'package:viet_du_ky/models/review_model.dart';
@@ -263,11 +264,15 @@ class AdminRepository {
   }) async {
     final id = review.documentId;
     final note = reason?.trim();
-    if (id == null || !['VISIBLE', 'HIDDEN'].contains(status) ||
-        (status == 'HIDDEN' && (note == null || note.isEmpty || note.length > 500))) {
+    if (id == null ||
+        !['VISIBLE', 'HIDDEN'].contains(status) ||
+        (status == 'HIDDEN' &&
+            (note == null || note.isEmpty || note.length > 500))) {
       throw StateError('Trạng thái hoặc lý do kiểm duyệt không hợp lệ.');
     }
     final ref = _firestore.collection('reviews').doc(id);
+    int? destinationId;
+    var statusChanged = false;
     await _firestore.runTransaction((tx) async {
       final data = (await tx.get(ref)).data();
       if (data == null || data['status'] != review.status ||
@@ -280,6 +285,8 @@ class AdminRepository {
       if (uid is! String || uid.isEmpty) {
         throw StateError('Đánh giá không có tài khoản nhận thông báo.');
       }
+      destinationId = (data['destinationId'] as num?)?.toInt();
+      statusChanged = true;
       final version = review.moderationVersion + 1;
       final noticeId = 'review_${id}_$version';
       final hidden = status == 'HIDDEN';
@@ -305,5 +312,32 @@ class AdminRepository {
         'createdAt': FieldValue.serverTimestamp(),
       });
     });
+
+    if (statusChanged && destinationId != null && destinationId! > 0) {
+      try {
+        final visibleReviews = await _firestore
+            .collection('reviews')
+            .where('destinationId', isEqualTo: destinationId)
+            .where('status', isEqualTo: 'VISIBLE')
+            .get();
+        final reviewCount = visibleReviews.docs.length;
+        final ratingSum = visibleReviews.docs.fold<int>(
+          0,
+          (total, doc) => total + ((doc.data()['rating'] as num?)?.toInt() ?? 0),
+        );
+        final avgRating = reviewCount == 0 ? 0.0 : ratingSum / reviewCount;
+        await _firestore
+            .collection('destinations')
+            .doc(destinationId.toString())
+            .update({
+          'avgRating': avgRating,
+          'ratingSum': ratingSum,
+          'reviewCount': reviewCount,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      } catch (error) {
+        debugPrint('Không thể đồng bộ điểm trung bình điểm đến: $error');
+      }
+    }
   }
 }

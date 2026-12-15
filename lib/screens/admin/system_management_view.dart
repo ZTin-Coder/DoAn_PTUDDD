@@ -6,6 +6,7 @@ import 'package:viet_du_ky/providers/auth_controller.dart';
 import 'package:viet_du_ky/models/review_model.dart';
 import 'package:viet_du_ky/utils/review_moderation.dart';
 import 'package:viet_du_ky/models/user_model.dart';
+import 'package:viet_du_ky/services/review_moderation_service.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_routes.dart';
@@ -21,7 +22,143 @@ class SystemManagementView extends StatefulWidget {
 
 class _SystemManagementViewState extends State<SystemManagementView> {
   final Set<String> _moderatingIds = {};
+  final Set<String> _scanningIds = {};
   String _reviewFilter = 'ALL';
+
+  Future<void> _scanReviewWithAi(
+    AdminController adminCtrl,
+    ReviewModel review,
+  ) async {
+    final id = review.documentId;
+    if (id == null ||
+        _scanningIds.contains(id) ||
+        _moderatingIds.contains(id)) {
+      return;
+    }
+    setState(() => _scanningIds.add(id));
+    final ModerationResult result;
+    try {
+      result = await ReviewModerationService.instance.checkReview(review.comment);
+    } finally {
+      if (mounted) setState(() => _scanningIds.remove(id));
+    }
+    if (!mounted) return;
+
+    final statusLabel = switch (result.status) {
+      'APPROVED' => 'Hợp lệ',
+      'REJECTED' => 'Vi phạm tiêu chuẩn',
+      _ => 'Cần xem xét thêm',
+    };
+    final statusColor = switch (result.status) {
+      'APPROVED' => AppColors.secondary,
+      'REJECTED' => AppColors.error,
+      _ => AppColors.tertiary,
+    };
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.auto_awesome_rounded, color: statusColor, size: 22),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Kết quả quét AI: $statusLabel',
+                style: GoogleFonts.beVietnamPro(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: statusColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Độ tin cậy: ${(result.confidence * 100).round()}%',
+              style: GoogleFonts.beVietnamPro(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppColors.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              result.reason,
+              style: GoogleFonts.beVietnamPro(
+                fontSize: 13,
+                color: AppColors.onSurface,
+              ),
+            ),
+            if (result.violationLabels.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final label in result.violationLabels)
+                    Chip(
+                      label: Text(
+                        label,
+                        style: GoogleFonts.beVietnamPro(fontSize: 11),
+                      ),
+                      backgroundColor: AppColors.errorContainer,
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Đóng'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, 'VISIBLE'),
+            child: const Text('Duyệt ngay'),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(dialogContext, 'HIDDEN'),
+            child: const Text('Ẩn với lý do AI'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted || action == null) return;
+    setState(() => _moderatingIds.add(id));
+    try {
+      final rawReason = result.reason.trim();
+      final aiReason = rawReason.isEmpty
+          ? 'Đánh giá không phù hợp với tiêu chuẩn cộng đồng.'
+          : (rawReason.length > 500
+              ? rawReason.substring(0, 500)
+              : rawReason);
+      await adminCtrl.moderateReview(
+        review,
+        action,
+        reason: action == 'HIDDEN' ? aiReason : null,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(action == 'HIDDEN'
+            ? 'Đã ẩn đánh giá theo lý do AI.'
+            : 'Đã duyệt đánh giá và thông báo cho khách.'),
+      ));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Kiểm duyệt thất bại: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _moderatingIds.remove(id));
+    }
+  }
 
   Future<void> _changeReviewStatus(
     AdminController adminCtrl,
@@ -547,6 +684,7 @@ class _SystemManagementViewState extends State<SystemManagementView> {
             final isPending = r.status == 'PENDING';
             final isHidden = r.status == 'HIDDEN';
             final busy = _moderatingIds.contains(r.documentId);
+            final scanning = _scanningIds.contains(r.documentId);
             final risk = risks[r.documentId]!;
             return Container(
               margin: const EdgeInsets.only(top: 10),
@@ -651,6 +789,22 @@ class _SystemManagementViewState extends State<SystemManagementView> {
                                   _changeReviewStatus(adminCtrl, r, 'HIDDEN'),
                           icon: const Icon(Icons.visibility_off_outlined),
                           label: const Text('Ẩn và gửi lý do'),
+                        ),
+                      if (isPending)
+                        OutlinedButton.icon(
+                          onPressed: busy || scanning || r.documentId == null
+                              ? null
+                              : () => _scanReviewWithAi(adminCtrl, r),
+                          icon: scanning
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.auto_awesome_outlined),
+                          label: Text(scanning ? 'Đang quét...' : 'Quét AI'),
                         ),
                     ],
                   ),

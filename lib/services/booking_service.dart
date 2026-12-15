@@ -148,8 +148,9 @@ class BookingService {
     String? specialRequest,
     String? voucherCode,
     required bool useRewardPoints,
-    required String paymentMethod, // 'CASH' | 'VNPAY' | 'CREDIT_CARD' | 'MOMO'
+    required String paymentMethod, // 'DEMO' | 'BANK_QR' | 'BANK_CARD'
     required int voucherDiscountOverride,
+    String? sourceAccount,
   }) async {
     if (user.firebaseUid == null) {
       throw Exception('Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.');
@@ -219,6 +220,13 @@ class BookingService {
         ),
     ];
 
+    final upperMethod = paymentMethod.trim().toUpperCase();
+    final normalizedMethod = (upperMethod == 'BANK_QR' ||
+            upperMethod == 'BANK_CARD' ||
+            upperMethod == 'DEMO')
+        ? upperMethod
+        : 'DEMO';
+
     final order = OrderModel(
       orderId: requestId,
       userId: user.userId ?? 0,
@@ -243,13 +251,14 @@ class BookingService {
       pointsUsed: (useRewardPoints && user.rewardPoints >= 500) ? 500 : 0,
       taxAmount: calc.taxAndServiceFee,
       subStatus: 'NONE',
-      paymentMethod: 'DEMO',
+      paymentMethod: normalizedMethod,
     );
     return BookingRepository().submitDemoBooking(
       requestId: requestId,
       uid: user.firebaseUid!,
       order: order,
       details: details,
+      sourceAccount: sourceAccount,
     );
   }
 }

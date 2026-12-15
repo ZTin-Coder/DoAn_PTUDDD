@@ -8,11 +8,13 @@ import 'package:viet_du_ky/providers/review_controller.dart';
 import 'package:viet_du_ky/models/destination_model.dart';
 import 'package:viet_du_ky/models/review_model.dart';
 import 'package:viet_du_ky/services/directions_service.dart';
+import 'package:viet_du_ky/services/weather_service.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
 import 'package:viet_du_ky/utils/app_routes.dart';
 import 'package:viet_du_ky/widgets/common/app_network_image.dart';
+import 'package:viet_du_ky/widgets/common/destination_weather_widgets.dart';
 
 class DestinationDetailView extends StatefulWidget {
   final int? destinationId;
@@ -31,6 +33,8 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
   bool _isDescriptionExpanded = false;
   bool _isOpeningDirections = false;
   late final int? _targetDestinationId;
+  String? _weatherCoordKey;
+  Future<CurrentWeather>? _weatherFuture;
 
   @override
   void initState() {
@@ -58,6 +62,17 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
 
   void _onChanged() {
     if (mounted) setState(() {});
+  }
+
+  void _ensureWeatherFuture(DestinationModel dest) {
+    final latitude = dest.latitude;
+    final longitude = dest.longitude;
+    final coordKey = '$latitude,$longitude';
+    if (_weatherCoordKey == coordKey) return;
+    _weatherCoordKey = coordKey;
+    _weatherFuture = (latitude == null || longitude == null)
+        ? null
+        : WeatherService.instance.getCurrentWeather(latitude, longitude);
   }
 
   Future<void> _handleBookNow(DestinationModel dest) async {
@@ -132,6 +147,7 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
     final activeHeroUrl =
         galleryUrls[_selectedGalleryIndex.clamp(0, galleryUrls.length - 1)];
     final isFav = favCtrl.isFavorite(dest.destinationId ?? 1);
+    _ensureWeatherFuture(dest);
 
     return Scaffold(
       backgroundColor: AppColors.surface,
@@ -151,29 +167,45 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
                   activeHeroUrl,
                   isFav,
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppConstants.margin,
-                    18,
-                    AppConstants.margin,
-                    0,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _buildTitleAndLocationHeader(dest),
-                      const SizedBox(height: 16),
-                      _buildQuickInfoBentoRow(dest),
-                      const SizedBox(height: 20),
-                      _buildOverviewDescriptionSection(dest),
-                      const SizedBox(height: 20),
-                      _buildHighlightsSection(dest),
-                      const SizedBox(height: 20),
-                      _buildMapLocationCard(dest),
-                      const SizedBox(height: 20),
-                      _buildReviewPreviewSection(dest, reviewCtrl),
-                    ],
-                  ),
+                FutureBuilder<CurrentWeather>(
+                  future: _weatherFuture,
+                  builder: (context, weatherSnapshot) {
+                    final weather = weatherSnapshot.data;
+                    final hasWeatherError = weatherSnapshot.hasError;
+
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppConstants.margin,
+                        18,
+                        AppConstants.margin,
+                        0,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildTitleAndLocationHeader(
+                            dest,
+                            weather,
+                            hasWeatherError,
+                          ),
+                          const SizedBox(height: 16),
+                          _buildQuickInfoBentoRow(
+                            dest,
+                            weather,
+                            hasWeatherError,
+                          ),
+                          const SizedBox(height: 20),
+                          _buildOverviewDescriptionSection(dest),
+                          const SizedBox(height: 20),
+                          _buildHighlightsSection(dest),
+                          const SizedBox(height: 20),
+                          _buildMapLocationCard(dest),
+                          const SizedBox(height: 20),
+                          _buildReviewPreviewSection(dest, reviewCtrl),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
@@ -335,35 +367,45 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
     );
   }
 
-  Widget _buildTitleAndLocationHeader(DestinationModel dest) {
+  Widget _buildTitleAndLocationHeader(
+    DestinationModel dest,
+    CurrentWeather? weather,
+    bool hasWeatherError,
+  ) {
+    final seasonBadge = buildDestinationSeasonBadge(dest, weather);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Wrap(
           spacing: 8,
           runSpacing: 6,
-          children: dest.badgeList.map((badge) {
-            final isUnesco = badge.contains('UNESCO');
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: isUnesco
-                    ? AppColors.tertiaryFixed
-                    : AppColors.secondaryContainer,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                badge,
-                style: GoogleFonts.beVietnamPro(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
+          children: [
+            ...dest.badgeList.map((badge) {
+              final isUnesco = badge.contains('UNESCO');
+              return Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
                   color: isUnesco
-                      ? AppColors.onTertiaryFixed
-                      : AppColors.onSecondaryContainer,
+                      ? AppColors.tertiaryFixed
+                      : AppColors.secondaryContainer,
+                  borderRadius: BorderRadius.circular(999),
                 ),
-              ),
-            );
-          }).toList(),
+                child: Text(
+                  badge,
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: isUnesco
+                        ? AppColors.onTertiaryFixed
+                        : AppColors.onSecondaryContainer,
+                  ),
+                ),
+              );
+            }),
+            if (seasonBadge != null) seasonBadge,
+          ],
         ),
         const SizedBox(height: 8),
         Text(
@@ -443,7 +485,19 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
     );
   }
 
-  Widget _buildQuickInfoBentoRow(DestinationModel dest) {
+  Widget _buildQuickInfoBentoRow(
+    DestinationModel dest,
+    CurrentWeather? weather,
+    bool hasWeatherError,
+  ) {
+    final weatherValue = weather != null
+        ? weather.displayText
+        : (hasWeatherError
+            ? 'Không tải được'
+            : (dest.latitude == null || dest.longitude == null
+                ? 'Chưa có tọa độ'
+                : 'Đang tải...'));
+
     return Row(
       children: [
         _buildInfoChipBox(
@@ -459,9 +513,11 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
         ),
         const SizedBox(width: 10),
         _buildInfoChipBox(
-          icon: Icons.wb_sunny_outlined,
-          label: 'Mùa đẹp nhất',
-          value: 'Tháng 9 - 4',
+          icon: hasWeatherError
+              ? Icons.cloud_off_outlined
+              : Icons.thermostat_rounded,
+          label: 'Thời tiết',
+          value: weatherValue,
         ),
       ],
     );
