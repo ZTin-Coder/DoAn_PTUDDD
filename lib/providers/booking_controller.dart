@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:viet_du_ky/data/repositories/booking_repository.dart';
 import 'package:viet_du_ky/data/repositories/destination_repository.dart';
@@ -32,6 +33,10 @@ class BookingController extends ChangeNotifier {
   List<OrderModel> _myOrders = [];
   Map<int, ReviewModel> _myReviewsByOrder = {};
   String? _ordersOwnerUid;
+  StreamSubscription<List<ReviewModel>>? _reviewSubscription;
+  int _ordersRequest = 0;
+  String? _reviewHistoryError;
+  String? get reviewHistoryError => _reviewHistoryError;
   bool _isLoadingOrders = false;
 
   DestinationModel? get bookingDestination => _bookingDestination;
@@ -169,6 +174,7 @@ class BookingController extends ChangeNotifier {
   }
 
   Future<void> loadMyOrders() async {
+    final request = ++_ordersRequest;
     final uid = AuthController.instance.currentUser?.firebaseUid;
     if (_ordersOwnerUid != uid || uid == null) {
       _myOrders = [];
@@ -176,22 +182,66 @@ class BookingController extends ChangeNotifier {
       _ordersOwnerUid = uid;
     }
     _isLoadingOrders = true;
+    _reviewHistoryError = null;
     notifyListeners();
 
     try {
-      if (uid == null) return;
+      final old = _reviewSubscription;
+      _reviewSubscription = null;
+      await old?.cancel();
+      if (request != _ordersRequest || uid == null) return;
       final orders = await _bookingRepository.getOrdersByUid(uid);
       final reviews = await _reviewRepository.getReviewsByUid(uid);
-      if (AuthController.instance.currentUser?.firebaseUid != uid) return;
+      if (request != _ordersRequest ||
+          AuthController.instance.currentUser?.firebaseUid != uid) return;
       _myOrders = orders;
-      _myReviewsByOrder = {
-        for (final review in reviews)
-          if (review.orderId != null) review.orderId!: review,
-      };
+      _setReviewHistory(reviews);
+      _reviewSubscription = _reviewRepository.watchReviewsByUid(uid).listen(
+        (items) {
+          if (request != _ordersRequest ||
+              AuthController.instance.currentUser?.firebaseUid != uid) return;
+          _reviewHistoryError = null;
+          _setReviewHistory(items);
+          notifyListeners();
+        },
+        onError: (Object error) {
+          if (request != _ordersRequest) return;
+          _reviewHistoryError = 'Không thể đồng bộ đánh giá. Hãy tải lại.';
+          notifyListeners();
+        },
+      );
+    } catch (error) {
+      if (request == _ordersRequest) {
+        _reviewHistoryError = 'Không thể tải lịch sử chuyến đi. Hãy thử lại.';
+      }
+      debugPrint('Không thể tải lịch sử: $error');
     } finally {
-      _isLoadingOrders = false;
-      notifyListeners();
+      if (request == _ordersRequest) {
+        _isLoadingOrders = false;
+        notifyListeners();
+      }
     }
+  }
+
+  void _setReviewHistory(List<ReviewModel> reviews) {
+    final sorted = [...reviews]..sort((a, b) => a.updatedAt.compareTo(b.updatedAt));
+    _myReviewsByOrder = {
+      for (final review in sorted)
+        if (review.orderId != null) review.orderId!: review,
+    };
+  }
+
+  Future<void> cancelReviewHistory() async {
+    ++_ordersRequest;
+    final old = _reviewSubscription;
+    _reviewSubscription = null;
+    _myOrders = [];
+    _myReviewsByOrder = {};
+    _ordersOwnerUid = null;
+    _reviewHistoryError = null;
+    _isLoadingOrders = false;
+    await old?.cancel();
+    notifyListeners();
   }
 
   Future<void> cancelOrder(int orderId) async {

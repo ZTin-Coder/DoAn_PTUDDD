@@ -26,6 +26,9 @@ class ReviewController extends ChangeNotifier {
   String get selectedFilter => _selectedFilter;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
+  bool isForDestination(int? id) => id != null && _loadedDestinationId == id;
+  double get visibleAverage => _allVisibleReviews.isEmpty ? 0 :
+      _allVisibleReviews.fold<int>(0, (sum, r) => sum + r.rating) / _allVisibleReviews.length;
 
   final ReviewRepository _repository = ReviewRepository();
 
@@ -43,9 +46,11 @@ class ReviewController extends ChangeNotifier {
     if (filter != null) _selectedFilter = filter;
     final selectedFilter = _selectedFilter;
     _isLoading = true;
+    _errorMessage = null;
     notifyListeners();
 
     await _watchSubscription?.cancel();
+    if (request != _loadRequest) return;
     _watchSubscription = _repository.watchVisibleReviews(destinationId).listen(
       (all) {
         if (request != _loadRequest) return;
@@ -71,14 +76,18 @@ class ReviewController extends ChangeNotifier {
     String selectedFilter,
   ) {
     if (selectedFilter == 'Tất cả') return all;
-    if (selectedFilter == 'Có ảnh & video') {
+    if (selectedFilter == 'Có ảnh') {
       return all.where((review) => review.imageList.isNotEmpty).toList();
     }
     return all.where((review) => review.tripType == selectedFilter).toList();
   }
 
-  Future<void> toggleHelpful(int reviewId, int destinationId) async {
-    await _repository.incrementHelpful(reviewId);
+  Stream<bool> watchHelpful(String reviewId, String uid) => _repository.watchHelpful(reviewId, uid);
+
+  Future<void> toggleHelpful(String reviewId) async {
+    final uid = AuthController.instance.currentUser?.firebaseUid;
+    if (uid == null) throw StateError('Vui lòng đăng nhập.');
+    await _repository.toggleHelpful(reviewId, uid);
   }
 
   String _draftKey(int orderId) {
@@ -116,6 +125,8 @@ class ReviewController extends ChangeNotifier {
     required String comment,
     required List<String> imagePaths,
     required String tripType,
+    ReviewModel? existing,
+    String? destinationName,
   }) async {
     final user = AuthController.instance.currentUser;
     if (user == null || user.firebaseUid == null) {
@@ -141,14 +152,14 @@ class ReviewController extends ChangeNotifier {
       foodRating: foodRating,
       safetyRating: safetyRating,
       tripType: tripType,
-      reviewerLocation: 'TP. Hồ Chí Minh • Đã đặt qua Việt Du Ký',
+      reviewerLocation: 'Lữ khách Việt Du Ký',
       badgeTag: 'Hành trình đã xác thực',
       userFullName: user.fullName,
       userAvatar: user.avatarPath,
-      destinationName: '',
+      destinationName: destinationName,
     );
 
-    await _repository.submitReview(review);
+    await _repository.submitReview(review, existing: existing);
     try {
       await clearDraft(orderId);
     } catch (error) {
@@ -157,7 +168,15 @@ class ReviewController extends ChangeNotifier {
   }
 
   Future<void> cancelRealtime() async {
-    await _watchSubscription?.cancel();
+    ++_loadRequest;
+    final old = _watchSubscription;
     _watchSubscription = null;
+    _loadedDestinationId = null;
+    _reviews = [];
+    _allVisibleReviews = [];
+    _isLoading = false;
+    _errorMessage = null;
+    await old?.cancel();
+    notifyListeners();
   }
 }

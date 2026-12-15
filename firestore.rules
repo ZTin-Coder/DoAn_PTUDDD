@@ -622,70 +622,167 @@ function validNewTicketMutation(ticketId) {
     // REVIEWS
     // ==========================================
 
+    function validReviewTrip(d) {
+      let order = get(/databases/$(database)/documents/orders/$(string(d.orderId)));
+      return d.orderId is int && d.orderId > 0
+        && order.data.userId == request.auth.uid
+        && order.data.status == 'COMPLETED'
+        && order.data.destinationId == d.destinationId;
+    }
+
+    function validReviewRating(value) {
+      return (value is int || value is float) && value >= 1 && value <= 5;
+    }
+
+    function validReviewContent(d) {
+      return d.rating is int && validReviewRating(d.rating)
+        && d.comment is string
+        && d.comment.size() >= 10 && d.comment.size() <= 1000
+        && d.comment.matches('(?s).*\\S.*')
+        && validReviewRating(d.sceneryRating)
+        && validReviewRating(d.serviceRating)
+        && validReviewRating(d.foodRating)
+        && validReviewRating(d.safetyRating)
+        && d.tripType in ['Cặp đôi', 'Gia đình', 'Đi một mình']
+        && (d.get('imageUrl', null) == null
+          || (d.imageUrl is string && d.imageUrl.size() <= 240015
+            && (d.imageUrl == ''
+              || d.imageUrl.matches('^(vdkimg:[A-Za-z0-9+/=]+|https://[^, ]+)(,(vdkimg:[A-Za-z0-9+/=]+|https://[^, ]+))?$'))));
+    }
+
+    // One-time backfill for legacy reviews with random/timestamp IDs.
+    // Only the project maintainer may create these locks (Admin SDK).
+    match /legacyReviewLocks/{orderId} {
+      allow read, write: if false;
+    }
+
     match /reviews/{reviewId} {
+      function votePath(uid) {
+        return /databases/$(database)/documents/reviews/$(reviewId)/helpfulVotes/$(uid);
+      }
+
+      function validModeration() {
+        let d = request.resource.data;
+        let version = resource.data.get('moderationVersion', 0) + 1;
+        let noticeId = 'review_' + reviewId + '_' + string(version);
+        let noticePath = /databases/$(database)/documents/notifications/$(noticeId);
+        let n = getAfter(noticePath).data;
+        return resource.data.status in ['PENDING', 'VISIBLE', 'HIDDEN']
+          && d.status in ['VISIBLE', 'HIDDEN']
+          && d.status != resource.data.status
+          && d.moderationVersion == version
+          && d.updatedAt == request.time
+          && (d.status == 'HIDDEN'
+            ? (d.moderationNote is string
+              && d.moderationNote.size() <= 500
+              && d.moderationNote.matches('(?s).*\\S.*')
+              && n.content == 'Lý do: ' + d.moderationNote)
+            : (d.moderationNote == null
+              && n.content == 'Đánh giá của bạn đã được công khai.'))
+          && !exists(noticePath)
+          && n.userId == resource.data.userId
+          && n.relatedReviewId == reviewId
+          && n.relatedOrderId == resource.data.get('orderId', null)
+          && n.relatedDestinationId == resource.data.destinationId
+          && n.moderationVersion == version
+          && n.moderatedBy == request.auth.uid
+          && n.reviewStatus == d.status
+          && n.type == 'system'
+          && n.labelTag == 'Kiểm duyệt'
+          && n.title == (d.status == 'HIDDEN'
+              ? 'Đánh giá đã bị ẩn' : 'Đánh giá đã được duyệt')
+          && n.isRead == false
+          && n.createdAt == request.time;
+      }
+
       allow read: if resource.data.status == 'VISIBLE'
-        || (
-          signedIn()
-          && resource.data.userId == request.auth.uid
-        )
+        || (signedIn() && resource.data.userId == request.auth.uid)
         || isAdmin();
 
       allow create: if isActive()
+        && request.resource.data.keys().hasOnly([
+          'legacyId', 'destinationId', 'userId', 'userName', 'userAvatar',
+          'destinationName', 'rating', 'comment', 'imageUrl', 'visitDate',
+          'status', 'moderationNote', 'orderId', 'sceneryRating',
+          'serviceRating', 'foodRating', 'safetyRating', 'tripType',
+          'reviewerLocation', 'badgeTag', 'helpfulCount', 'replyCount',
+          'replyContent', 'isRewarded', 'revision', 'moderationVersion',
+          'createdAt', 'updatedAt'
+        ])
         && request.resource.data.userId == request.auth.uid
-        && request.resource.data.rating is int
-        && request.resource.data.rating >= 1
-        && request.resource.data.rating <= 5
-        && request.resource.data.comment is string
-        && request.resource.data.comment.size() <= 1000
-        && request.resource.data.status == 'PENDING';
+        && validReviewTrip(request.resource.data)
+        && reviewId == 'order_' + string(request.resource.data.orderId)
+        && !exists(/databases/$(database)/documents/legacyReviewLocks/$(string(request.resource.data.orderId)))
+        && request.resource.data.legacyId == request.resource.data.orderId
+        && validReviewContent(request.resource.data)
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.moderationNote == null
+        && request.resource.data.helpfulCount == 0
+        && request.resource.data.replyCount == 0
+        && request.resource.data.replyContent == null
+        && request.resource.data.isRewarded == false
+        && request.resource.data.revision == 0
+        && request.resource.data.moderationVersion == 0
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
 
+      // Owner may edit a rejected review, but cannot change trip/identity or publish.
       allow update: if isActive()
         && resource.data.userId == request.auth.uid
-        && request.resource.data.userId == resource.data.userId
-        && request.resource.data.destinationId ==
-          resource.data.destinationId
-        && (
-          resource.data.status == 'PENDING'
-          || resource.data.status == 'VISIBLE'
-        )
+        && resource.data.status == 'HIDDEN'
         && request.resource.data.status == 'PENDING'
-        && request.resource.data.rating is int
-        && request.resource.data.rating >= 1
-        && request.resource.data.rating <= 5
-        && request.resource.data.comment is string
-        && request.resource.data.comment.size() <= 1000
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly([
-            'rating',
-            'comment',
-            'imageUrl',
-            'visitDate',
-            'status',
-            'updatedAt'
-          ]);
+        && validReviewTrip(request.resource.data)
+        && validReviewContent(request.resource.data)
+        && request.resource.data.moderationNote == null
+        && request.resource.data.revision == resource.data.get('revision', 0) + 1
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'rating', 'comment', 'imageUrl', 'sceneryRating', 'serviceRating',
+          'foodRating', 'safetyRating', 'tripType', 'status',
+          'moderationNote', 'revision', 'updatedAt'
+        ]);
 
       allow update: if isAdmin()
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly([
-            'status',
-            'moderationNote',
-            'updatedAt'
-          ])
-        && (
-          request.resource.data.status == 'VISIBLE'
-          || request.resource.data.status == 'HIDDEN'
-        );
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'moderationNote', 'moderationVersion', 'updatedAt'
+        ])
+        && validModeration();
 
+      // A count change must be accompanied by the user's own vote creation/deletion.
       allow update: if isActive()
         && resource.data.status == 'VISIBLE'
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly([
-            'helpfulCount',
-            'updatedAt'
-          ])
-        && request.resource.data.helpfulCount ==
-          resource.data.helpfulCount + 1;
+          .hasOnly(['helpfulCount', 'updatedAt'])
+        && request.resource.data.helpfulCount is int
+        && request.resource.data.helpfulCount >= 0
+        && request.resource.data.updatedAt == request.time
+        && (
+          (!exists(votePath(request.auth.uid))
+            && existsAfter(votePath(request.auth.uid))
+            && request.resource.data.helpfulCount == resource.data.get('helpfulCount', 0) + 1)
+          || (exists(votePath(request.auth.uid))
+            && !existsAfter(votePath(request.auth.uid))
+            && request.resource.data.helpfulCount == resource.data.get('helpfulCount', 0) - 1)
+        );
 
+      match /helpfulVotes/{uid} {
+        function parentReview() {
+          return /databases/$(database)/documents/reviews/$(reviewId);
+        }
+        allow get: if signedIn() && request.auth.uid == uid;
+        allow list: if false;
+        allow create: if isActive() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['createdAt'])
+          && request.resource.data.createdAt == request.time
+          && get(parentReview()).data.status == 'VISIBLE'
+          && getAfter(parentReview()).data.helpfulCount ==
+            get(parentReview()).data.get('helpfulCount', 0) + 1;
+        allow delete: if isActive() && request.auth.uid == uid
+          && get(parentReview()).data.status == 'VISIBLE'
+          && getAfter(parentReview()).data.helpfulCount ==
+            get(parentReview()).data.get('helpfulCount', 0) - 1;
+        allow update: if false;
+      }
       allow delete: if false;
     }
 
@@ -785,6 +882,7 @@ function validNewTicketMutation(ticketId) {
       allow create: if isAdmin()
         || (
           isActive()
+          && !notificationId.matches('review_.*')
           && request.resource.data.userId == request.auth.uid
           && request.resource.data.relatedOrderId is int
           && (

@@ -1,4 +1,7 @@
 const fs = require('fs');
+const firebase = require('firebase/compat/app');
+require('firebase/compat/firestore');
+const timestamp = () => firebase.firestore.FieldValue.serverTimestamp();
 const path = require('path');
 const {
   initializeTestEnvironment,
@@ -235,13 +238,29 @@ async function main() {
       updatedAt: 'now',
     }),
   );
-  await assertSucceeds(
+  await assertFails(
     admin.firestore().collection('reviews').doc('42').update({
-      status: 'VISIBLE',
-      moderationNote: 'Đạt',
-      updatedAt: 'now',
+      status: 'VISIBLE', moderationNote: null,
+      moderationVersion: 1, updatedAt: timestamp(),
     }),
   );
+  await assertSucceeds((async () => {
+    const db = admin.firestore();
+    const batch = db.batch();
+    batch.update(db.collection('reviews').doc('42'), {
+      status: 'VISIBLE', moderationNote: null,
+      moderationVersion: 1, updatedAt: timestamp(),
+    });
+    batch.set(db.collection('notifications').doc('review_42_1'), {
+      userId: 'traveler', relatedDestinationId: 1, relatedOrderId: null,
+      relatedReviewId: '42', moderationVersion: 1, moderatedBy: 'admin',
+      reviewStatus: 'VISIBLE', type: 'system', labelTag: 'Kiểm duyệt',
+      title: 'Đánh giá đã được duyệt',
+      content: 'Đánh giá của bạn đã được công khai.',
+      isRead: false, createdAt: timestamp(),
+    });
+    return batch.commit();
+  })());
   await assertFails(
     traveler.firestore().collection('reviews').doc('42').update({
       status: 'VISIBLE',

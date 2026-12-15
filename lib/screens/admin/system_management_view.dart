@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:viet_du_ky/providers/admin_controller.dart';
 import 'package:viet_du_ky/providers/auth_controller.dart';
 import 'package:viet_du_ky/models/review_model.dart';
+import 'package:viet_du_ky/utils/review_moderation.dart';
 import 'package:viet_du_ky/models/user_model.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
@@ -19,7 +20,7 @@ class SystemManagementView extends StatefulWidget {
 }
 
 class _SystemManagementViewState extends State<SystemManagementView> {
-  final Set<int> _moderatingIds = {};
+  final Set<String> _moderatingIds = {};
   String _reviewFilter = 'ALL';
 
   Future<void> _changeReviewStatus(
@@ -27,7 +28,7 @@ class _SystemManagementViewState extends State<SystemManagementView> {
     ReviewModel review,
     String status,
   ) async {
-    final id = review.reviewId;
+    final id = review.documentId;
     if (id == null || _moderatingIds.contains(id)) return;
     setState(() => _moderatingIds.add(id));
     try {
@@ -39,7 +40,7 @@ class _SystemManagementViewState extends State<SystemManagementView> {
         );
         if (reason == null || !mounted) return;
       }
-      await adminCtrl.moderateReview(id, status, reason: reason);
+      await adminCtrl.moderateReview(review, status, reason: reason);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(status == 'HIDDEN'
@@ -470,6 +471,7 @@ class _SystemManagementViewState extends State<SystemManagementView> {
     List<ReviewModel> reviews,
   ) {
     final pending = reviews.where((r) => r.status == 'PENDING').length;
+    final risks = {for (final r in reviews) r.documentId: ReviewModeration.inspect(r.comment)};
     final filtered = reviews
         .where((r) => _reviewFilter == 'ALL' || r.status == _reviewFilter)
         .toList()
@@ -477,7 +479,13 @@ class _SystemManagementViewState extends State<SystemManagementView> {
         final priorityA = a.status == 'PENDING' ? 0 : 1;
         final priorityB = b.status == 'PENDING' ? 0 : 1;
         final priority = priorityA.compareTo(priorityB);
-        return priority != 0 ? priority : b.createdAt.compareTo(a.createdAt);
+        if (priority != 0) return priority;
+        if (a.status == 'PENDING' && b.status == 'PENDING') {
+          final risk = (risks[b.documentId]?.score ?? 0)
+              .compareTo(risks[a.documentId]?.score ?? 0);
+          if (risk != 0) return risk;
+        }
+        return b.createdAt.compareTo(a.createdAt);
       });
     const filters = {
       'ALL': 'Tất cả',
@@ -502,6 +510,22 @@ class _SystemManagementViewState extends State<SystemManagementView> {
               color: AppColors.primary,
             ),
           ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              icon: const Icon(Icons.refresh),
+              label: const Text('Tải lại đánh giá'),
+              onPressed: () async {
+                try {
+                  await adminCtrl.refreshModerationReviews();
+                } catch (error) {
+                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Không tải được đánh giá: $error')),
+                  );
+                }
+              },
+            ),
+          ),
           const SizedBox(height: 10),
           Wrap(
             spacing: 6,
@@ -522,7 +546,8 @@ class _SystemManagementViewState extends State<SystemManagementView> {
           ...filtered.map((r) {
             final isPending = r.status == 'PENDING';
             final isHidden = r.status == 'HIDDEN';
-            final busy = _moderatingIds.contains(r.reviewId);
+            final busy = _moderatingIds.contains(r.documentId);
+            final risk = risks[r.documentId]!;
             return Container(
               margin: const EdgeInsets.only(top: 10),
               padding: const EdgeInsets.all(12),
@@ -558,6 +583,17 @@ class _SystemManagementViewState extends State<SystemManagementView> {
                     ),
                   ),
                   const SizedBox(height: 8),
+                  if (r.revision > 0) Text('Đã gửi lại ${r.revision} lần'),
+                  if (isPending) ...[
+                    const SizedBox(height: 6),
+                    Text('Gợi ý kiểm tra: ${risk.label} (${risk.score} điểm)',
+                        style: TextStyle(fontWeight: FontWeight.w600,
+                            color: risk.score >= 4 ? AppColors.error : AppColors.primary)),
+                    Text(risk.reasons.isEmpty ? 'Chưa phát hiện dấu hiệu bất thường.'
+                        : risk.reasons.join(' • ')),
+                    const Text('Chỉ là gợi ý; admin tự quyết định.',
+                        style: TextStyle(fontSize: 11)),
+                  ],
                   // Hiển thị toàn bộ nội dung để admin có thể kiểm duyệt.
                   Text(r.comment),
                   if (r.imageList.isNotEmpty) ...[
@@ -601,7 +637,7 @@ class _SystemManagementViewState extends State<SystemManagementView> {
                     children: [
                       if (isPending || isHidden)
                         FilledButton(
-                          onPressed: busy || r.reviewId == null
+                          onPressed: busy || r.documentId == null
                               ? null
                               : () =>
                                   _changeReviewStatus(adminCtrl, r, 'VISIBLE'),
@@ -609,7 +645,7 @@ class _SystemManagementViewState extends State<SystemManagementView> {
                         ),
                       if (!isHidden)
                         OutlinedButton.icon(
-                          onPressed: busy || r.reviewId == null
+                          onPressed: busy || r.documentId == null
                               ? null
                               : () =>
                                   _changeReviewStatus(adminCtrl, r, 'HIDDEN'),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:viet_du_ky/providers/destination_controller.dart';
 import 'package:viet_du_ky/providers/review_controller.dart';
+import 'package:viet_du_ky/providers/auth_controller.dart';
 import 'package:viet_du_ky/models/review_model.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
@@ -23,29 +24,26 @@ class DestinationReviewView extends StatefulWidget {
 }
 
 class _DestinationReviewViewState extends State<DestinationReviewView> {
-  final Set<int> _helpfulClickedIds = {};
-  final Set<int> _translatedReviewIds = {};
 
   static const List<String> _filterOptions = [
     'Tất cả',
-    'Có ảnh & video',
+    'Có ảnh',
     'Gia đình',
     'Cặp đôi',
     'Đi một mình',
   ];
 
-  int get _targetDestId =>
-      widget.destinationId ??
-      DestinationController.instance.selectedDestination?.destinationId ??
-      1;
+  late final int _targetDestId;
 
   @override
   void initState() {
     super.initState();
+    _targetDestId = widget.destinationId ?? DestinationController.instance.selectedDestination?.destinationId ?? 0;
     ReviewController.instance.addListener(_onChanged);
     DestinationController.instance.addListener(_onChanged);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       ReviewController.instance.loadReviewsForDestination(
         _targetDestId,
         filter: 'Tất cả',
@@ -68,8 +66,9 @@ class _DestinationReviewViewState extends State<DestinationReviewView> {
   Widget build(BuildContext context) {
     final reviewCtrl = ReviewController.instance;
     final dest = DestinationController.instance.selectedDestination;
-    final reviews = reviewCtrl.reviews;
-    final allReviews = reviewCtrl.allVisibleReviews;
+    final matches = reviewCtrl.isForDestination(_targetDestId);
+    final List<ReviewModel> reviews = matches ? reviewCtrl.reviews : const [];
+    final List<ReviewModel> allReviews = matches ? reviewCtrl.allVisibleReviews : const [];
 
     return Scaffold(
       backgroundColor: AppColors.surface,
@@ -89,7 +88,7 @@ class _DestinationReviewViewState extends State<DestinationReviewView> {
                 const SizedBox(height: 16),
                 _buildFilterChipsRow(reviewCtrl),
                 const SizedBox(height: 16),
-                if (reviewCtrl.isLoading)
+                if (!matches || reviewCtrl.isLoading)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 40),
                     child: Center(
@@ -97,19 +96,24 @@ class _DestinationReviewViewState extends State<DestinationReviewView> {
                           CircularProgressIndicator(color: AppColors.primary),
                     ),
                   )
+                else if (reviewCtrl.errorMessage != null)
+                  TextButton(
+                    onPressed: () => reviewCtrl.loadReviewsForDestination(_targetDestId),
+                    child: Text('${reviewCtrl.errorMessage} • Thử lại'),
+                  )
                 else if (reviews.isEmpty)
                   _buildEmptyReviewsCard()
                 else
                   ...reviews.map(
                     (r) => Padding(
                       padding: const EdgeInsets.only(bottom: 14),
-                      child: _buildReviewCard(r, reviewCtrl),
+                      child: _buildReviewCard(r),
                     ),
                   ),
               ],
             ),
           ),
-          _buildFixedHeader(context, dest?.name ?? 'Vịnh Hạ Long'),
+          _buildFixedHeader(context, dest?.destinationId == _targetDestId ? dest!.name : 'Đánh giá địa danh'),
           _buildStickyWriteReviewBar(context),
         ],
       ),
@@ -411,16 +415,7 @@ class _DestinationReviewViewState extends State<DestinationReviewView> {
     );
   }
 
-  Widget _buildReviewCard(ReviewModel r, ReviewController reviewCtrl) {
-    final revId = r.reviewId ?? 0;
-    final isHelpfulClicked = _helpfulClickedIds.contains(revId);
-    final isTranslated = _translatedReviewIds.contains(revId);
-    final isEnglishReview = r.comment.contains('Halong Bay');
-
-    final displayComment = (isEnglishReview && isTranslated)
-        ? 'Vịnh Hạ Long thật sự ngoạn mục! Những ngọn núi đá vôi sừng sững vươn lên từ làn nước xanh ngọc bích không giống bất kỳ nơi nào tôi từng trải nghiệm trên thế giới. Tiệc ẩm thực Việt Nam trên tàu đạt điểm 10/10. Hướng dẫn viên nói tiếng Anh lưu loát và vô cùng chu đáo.'
-        : r.comment;
-
+  Widget _buildReviewCard(ReviewModel r) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -486,7 +481,8 @@ class _DestinationReviewViewState extends State<DestinationReviewView> {
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
-                  r.badgeTag,
+                  r.orderId != null && r.documentId == 'order_${r.orderId}'
+                      ? 'Hành trình đã xác thực' : 'Đánh giá cộng đồng',
                   style: GoogleFonts.beVietnamPro(
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
@@ -519,48 +515,13 @@ class _DestinationReviewViewState extends State<DestinationReviewView> {
           ),
           const SizedBox(height: 8),
           Text(
-            displayComment,
+            r.comment,
             style: GoogleFonts.beVietnamPro(
               fontSize: 13,
               height: 1.5,
               color: AppColors.onSurface,
             ),
           ),
-          if (isEnglishReview) ...[
-            const SizedBox(height: 6),
-            GestureDetector(
-              onTap: () {
-                setState(() {
-                  if (isTranslated) {
-                    _translatedReviewIds.remove(revId);
-                  } else {
-                    _translatedReviewIds.add(revId);
-                  }
-                });
-              },
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.translate_rounded,
-                    size: 14,
-                    color: AppColors.secondary,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    isTranslated
-                        ? 'Xem bản gốc tiếng Anh'
-                        : 'Dịch sang Tiếng Việt',
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.secondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
           if (r.imageList.isNotEmpty) ...[
             const SizedBox(height: 10),
             SizedBox(
@@ -625,53 +586,9 @@ class _DestinationReviewViewState extends State<DestinationReviewView> {
             ),
           ],
           const SizedBox(height: 10),
-          Row(
-            children: [
-              GestureDetector(
-                onTap: isHelpfulClicked
-                    ? null
-                    : () async {
-                        setState(() => _helpfulClickedIds.add(revId));
-                        await reviewCtrl.toggleHelpful(revId, _targetDestId);
-                      },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isHelpfulClicked
-                        ? AppColors.secondaryContainer
-                        : AppColors.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        isHelpfulClicked
-                            ? Icons.thumb_up_rounded
-                            : Icons.thumb_up_outlined,
-                        size: 14,
-                        color: isHelpfulClicked
-                            ? AppColors.secondary
-                            : AppColors.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        'Hữu ích (${r.helpfulCount})',
-                        style: GoogleFonts.beVietnamPro(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: isHelpfulClicked
-                              ? AppColors.onSecondaryContainer
-                              : AppColors.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+          _HelpfulReviewButton(
+            key: ValueKey('${r.documentId}_${AuthController.instance.currentUser?.firebaseUid}'),
+            review: r,
           ),
         ],
       ),
@@ -759,6 +676,55 @@ class _DestinationReviewViewState extends State<DestinationReviewView> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _HelpfulReviewButton extends StatefulWidget {
+  final ReviewModel review;
+  const _HelpfulReviewButton({super.key, required this.review});
+  @override
+  State<_HelpfulReviewButton> createState() => _HelpfulReviewButtonState();
+}
+
+class _HelpfulReviewButtonState extends State<_HelpfulReviewButton> {
+  Stream<bool>? _votes;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final uid = AuthController.instance.currentUser?.firebaseUid;
+    final id = widget.review.documentId;
+    if (uid != null && id != null) {
+      _votes = ReviewController.instance.watchHelpful(id, uid);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<bool>(
+      stream: _votes,
+      builder: (context, snapshot) {
+        final voted = snapshot.data ?? false;
+        return OutlinedButton.icon(
+          onPressed: _busy || _votes == null || snapshot.hasError || !snapshot.hasData
+              ? null : () async {
+                  setState(() => _busy = true);
+                  try {
+                    await ReviewController.instance.toggleHelpful(widget.review.documentId!);
+                  } catch (error) {
+                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Không thể bình chọn: $error')));
+                  } finally {
+                    if (mounted) setState(() => _busy = false);
+                  }
+                },
+          icon: Icon(voted ? Icons.thumb_up_rounded : Icons.thumb_up_outlined, size: 16),
+          label: Text(snapshot.hasError ? 'Không tải được bình chọn'
+              : 'Hữu ích (${widget.review.helpfulCount})'),
+        );
+      },
     );
   }
 }

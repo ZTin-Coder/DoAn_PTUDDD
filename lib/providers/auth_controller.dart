@@ -1,3 +1,4 @@
+import 'package:viet_du_ky/providers/booking_controller.dart';
 import 'package:flutter/foundation.dart';
 import 'package:viet_du_ky/models/user_model.dart';
 import 'package:viet_du_ky/services/auth_service.dart';
@@ -194,6 +195,7 @@ class AuthController extends ChangeNotifier {
     await HomeController.instance.cancelRealtime();
     await FavoriteController.instance.cancelRealtime();
     await ReviewController.instance.cancelRealtime();
+    await BookingController.instance.cancelReviewHistory();
     await NotificationController.instance.cancelRealtime();
     await WalletController.instance.cancelRealtime();
     _currentUser = null;

@@ -256,14 +256,54 @@ class AdminRepository {
   }
 
   Future<void> moderateReview({
-    required int reviewId,
+    required ReviewModel review,
+    required String adminUid,
     required String status,
     String? reason,
   }) async {
-    await _firestore.collection('reviews').doc(reviewId.toString()).update({
-      'status': status,
-      'moderationNote': reason,
-      'updatedAt': FieldValue.serverTimestamp(),
+    final id = review.documentId;
+    final note = reason?.trim();
+    if (id == null || !['VISIBLE', 'HIDDEN'].contains(status) ||
+        (status == 'HIDDEN' && (note == null || note.isEmpty || note.length > 500))) {
+      throw StateError('Trạng thái hoặc lý do kiểm duyệt không hợp lệ.');
+    }
+    final ref = _firestore.collection('reviews').doc(id);
+    await _firestore.runTransaction((tx) async {
+      final data = (await tx.get(ref)).data();
+      if (data == null || data['status'] != review.status ||
+          (data['revision'] ?? 0) != review.revision ||
+          (data['moderationVersion'] ?? 0) != review.moderationVersion) {
+        throw StateError('Đánh giá đã thay đổi. Hãy tải lại danh sách.');
+      }
+      if (data['status'] == status) return;
+      final uid = data['userId'];
+      if (uid is! String || uid.isEmpty) {
+        throw StateError('Đánh giá không có tài khoản nhận thông báo.');
+      }
+      final version = review.moderationVersion + 1;
+      final noticeId = 'review_${id}_$version';
+      final hidden = status == 'HIDDEN';
+      tx.update(ref, {
+        'status': status,
+        'moderationNote': hidden ? note : null,
+        'moderationVersion': version,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      tx.set(_firestore.collection('notifications').doc(noticeId), {
+        'userId': uid,
+        'relatedDestinationId': data['destinationId'],
+        'relatedOrderId': data['orderId'],
+        'relatedReviewId': id,
+        'moderationVersion': version,
+        'moderatedBy': adminUid,
+        'reviewStatus': status,
+        'type': 'system',
+        'labelTag': 'Kiểm duyệt',
+        'title': hidden ? 'Đánh giá đã bị ẩn' : 'Đánh giá đã được duyệt',
+        'content': hidden ? 'Lý do: $note' : 'Đánh giá của bạn đã được công khai.',
+        'isRead': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
     });
   }
 }

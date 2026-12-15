@@ -51,5 +51,7 @@
       ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    {"collectionGroup": "reviews", "fieldPath": "imageUrl", "indexes": []}
+  ]
 }
