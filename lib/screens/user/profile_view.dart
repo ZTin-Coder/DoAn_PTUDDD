@@ -5,6 +5,7 @@ import 'package:viet_du_ky/providers/auth_controller.dart';
 import 'package:viet_du_ky/providers/notification_controller.dart';
 import 'package:viet_du_ky/providers/profile_controller.dart';
 import 'package:viet_du_ky/models/user_model.dart';
+import 'package:viet_du_ky/screens/user/security_settings_view.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
@@ -133,7 +134,8 @@ class _ProfileViewState extends State<ProfileView> {
                 ),
                 onPressed: () async {
                   if (nameCtrl.text.trim().isEmpty) return;
-                  await ProfileController.instance.updateProfileInfo(
+                  final emailVerificationPending =
+                      await ProfileController.instance.updateProfileInfo(
                     fullName: nameCtrl.text,
                     title: titleCtrl.text,
                     phone: phoneCtrl.text,
@@ -146,7 +148,9 @@ class _ProfileViewState extends State<ProfileView> {
                       behavior: SnackBarBehavior.floating,
                       backgroundColor: AppColors.secondary,
                       content: Text(
-                        'Đã cập nhật hồ sơ thành công vào cơ sở dữ liệu!',
+                        emailVerificationPending
+                            ? 'Đã lưu hồ sơ. Hãy xác nhận liên kết gửi tới email mới để đổi email tài khoản.'
+                            : 'Đã cập nhật thông tin liên hệ.',
                         style: GoogleFonts.beVietnamPro(fontSize: 12),
                       ),
                     ),
@@ -767,8 +771,13 @@ class _ProfileViewState extends State<ProfileView> {
           _buildMenuTile(
             icon: Icons.shield_outlined,
             title: 'Bảo mật & Thông tin định danh',
-            subtitle: 'Xác thực 2 lớp & quản lý phiên đăng nhập',
-            onTap: () => _showEditProfileModal(user),
+            subtitle: 'Thông tin liên hệ, mật khẩu và xác minh hai lớp',
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => const SecuritySettingsView(),
+              ),
+            ),
           ),
         ],
       ),

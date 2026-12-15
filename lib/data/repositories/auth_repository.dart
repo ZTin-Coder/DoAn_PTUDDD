@@ -21,8 +21,27 @@ class AuthRepository {
   }
 
   Future<UserModel?> restoreSession() async {
-    final uid = _auth.currentUser?.uid;
-    return uid == null ? null : getProfile(uid);
+    final user = _auth.currentUser;
+    if (user == null) return null;
+
+    await user.reload();
+    final refreshedUser = _auth.currentUser;
+    if (refreshedUser == null) return null;
+
+    var profile = await getProfile(refreshedUser.uid);
+    final email = refreshedUser.email;
+    if (profile != null &&
+        refreshedUser.emailVerified &&
+        email != null &&
+        profile.email != email) {
+      await refreshedUser.getIdToken(true);
+      await _firestore.collection('users').doc(refreshedUser.uid).update({
+        'email': email,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      profile = await getProfile(refreshedUser.uid);
+    }
+    return profile;
   }
 
   Future<UserModel> login({
@@ -115,16 +134,87 @@ class AuthRepository {
   }
 }
 
-  Future<void> updateProfile({
+  Future<bool> updateProfile({
     required String uid,
     required String fullName,
     required String phone,
+    required String email,
   }) async {
+    final user = _auth.currentUser;
+    if (user == null || user.uid != uid) {
+      throw StateError('Không tìm thấy tài khoản đang đăng nhập.');
+    }
+
+    final normalizedEmail = email.trim();
+    final emailChangePending =
+        normalizedEmail.toLowerCase() != user.email?.toLowerCase();
+    if (emailChangePending) {
+      await user.verifyBeforeUpdateEmail(normalizedEmail);
+    }
+
     await _firestore.collection('users').doc(uid).update({
       'fullName': fullName,
       'phone': phone,
       'updatedAt': FieldValue.serverTimestamp(),
     });
+    await user.updateDisplayName(fullName);
+    return emailChangePending;
+  }
+
+  bool get hasPasswordProvider =>
+      _auth.currentUser?.providerData.any(
+        (provider) => provider.providerId == EmailAuthProvider.PROVIDER_ID,
+      ) ??
+      false;
+
+  bool get hasGoogleProvider =>
+      _auth.currentUser?.providerData.any(
+        (provider) => provider.providerId == GoogleAuthProvider.PROVIDER_ID,
+      ) ??
+      false;
+
+  Future<void> reauthenticateWithPassword(String password) async {
+    final user = _auth.currentUser;
+    final email = user?.email;
+    if (user == null || email == null) {
+      throw StateError('Không tìm thấy tài khoản đang đăng nhập.');
+    }
+
+    final credential = EmailAuthProvider.credential(
+      email: email,
+      password: password,
+    );
+    await user.reauthenticateWithCredential(credential);
+  }
+
+  Future<void> reauthenticateWithGoogle() async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw StateError('Không tìm thấy tài khoản đang đăng nhập.');
+    }
+
+    await (_googleInit ??= GoogleSignIn.instance.initialize());
+    final googleUser = await GoogleSignIn.instance.authenticate();
+    final idToken = googleUser.authentication.idToken;
+    if (idToken == null) {
+      throw StateError('Không lấy được Google ID Token để xác minh.');
+    }
+
+    await user.reauthenticateWithCredential(
+      GoogleAuthProvider.credential(idToken: idToken),
+    );
+  }
+
+  Future<void> changePassword({
+    required String oldPassword,
+    required String newPassword,
+  }) async {
+    await reauthenticateWithPassword(oldPassword);
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw StateError('Không tìm thấy tài khoản đang đăng nhập.');
+    }
+    await user.updatePassword(newPassword);
   }
 
   UserModel _fromFirestore(String uid, Map<String, dynamic> data) {
@@ -151,6 +241,7 @@ class AuthRepository {
       subRole: (data['subRole'] ?? 'TRAVELER') as String,
     );
   }
+
   Future<UserModel> loginWithGoogle() async {
   final google = GoogleSignIn.instance;
 

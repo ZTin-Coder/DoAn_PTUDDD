@@ -123,16 +123,56 @@ class AuthService {
 
   Future<void> clearSession() => _repository.logout();
 
-  Future<void> updateProfile({
+  Future<bool> updateProfile({
     required String uid,
     required String fullName,
     required String phone,
+    required String email,
   }) =>
       _repository.updateProfile(
         uid: uid,
         fullName: fullName,
         phone: phone,
+        email: email,
       );
+
+  bool get hasPasswordProvider => _repository.hasPasswordProvider;
+
+  bool get hasGoogleProvider => _repository.hasGoogleProvider;
+
+  Future<void> reauthenticateWithPassword(String password) =>
+      _repository.reauthenticateWithPassword(password);
+
+  Future<void> reauthenticateWithGoogle() =>
+      _repository.reauthenticateWithGoogle();
+
+  Future<void> changePassword({
+    required String oldPassword,
+    required String newPassword,
+  }) {
+    if (newPassword.length < 8) {
+      throw ArgumentError('Mật khẩu mới phải có ít nhất 8 ký tự.');
+    }
+    if (oldPassword == newPassword) {
+      throw ArgumentError('Mật khẩu mới phải khác mật khẩu hiện tại.');
+    }
+    return _repository.changePassword(
+      oldPassword: oldPassword,
+      newPassword: newPassword,
+    );
+  }
+
+  String messageForError(Object error) {
+    if (error is FirebaseAuthException) return _authError(error.code);
+    if (error is GoogleSignInException &&
+        error.code == GoogleSignInExceptionCode.canceled) {
+      return 'Bạn đã hủy xác minh Google.';
+    }
+    if (error is ArgumentError) {
+      return error.message?.toString() ?? error.toString();
+    }
+    return error.toString();
+  }
 
   String _authError(String code) {
     switch (code) {
@@ -142,49 +182,52 @@ class AuthService {
       case 'invalid-credential':
         return 'Email hoặc mật khẩu không chính xác.';
       case 'wrong-password':
-        return 'Mật khẩu không chính xác.';
+        return 'Mật khẩu hiện tại không chính xác.';
       case 'email-already-in-use':
         return 'Email đã được đăng ký.';
       case 'weak-password':
         return 'Mật khẩu quá yếu.';
+      case 'requires-recent-login':
+        return 'Phiên đăng nhập đã cũ. Vui lòng xác minh lại tài khoản.';
+      case 'too-many-requests':
+        return 'Bạn đã thử quá nhiều lần. Vui lòng đợi rồi thử lại.';
+      case 'user-disabled':
+        return 'Tài khoản đã bị vô hiệu hóa.';
       case 'network-request-failed':
         return 'Không thể kết nối Firebase. Vui lòng kiểm tra mạng.';
       default:
         return 'Không thể hoàn tất xác thực Firebase ($code).';
     }
   }
-  Future<AuthResult> loginWithGoogle() async {
-  try {
-    final user = await _repository.loginWithGoogle();
 
-    return AuthResult(
-      success: true,
-      message: 'Đăng nhập Google thành công!',
-      user: user,
-    );
-  } on GoogleSignInException catch (error) {
-    if (error.code == GoogleSignInExceptionCode.canceled) {
-      return const AuthResult(
-        success: false,
-        message: 'Bạn đã hủy đăng nhập Google.',
+  Future<AuthResult> loginWithGoogle() async {
+    try {
+      final user = await _repository.loginWithGoogle();
+
+      return AuthResult(
+        success: true,
+        message: 'Đăng nhập Google thành công!',
+        user: user,
       );
+    } on GoogleSignInException catch (error) {
+      if (error.code == GoogleSignInExceptionCode.canceled) {
+        return const AuthResult(
+          success: false,
+          message: 'Bạn đã hủy đăng nhập Google.',
+        );
     }
 
-    return AuthResult(
-      success: false,
-      message: error.toString(),
-    );
-  } on FirebaseAuthException catch (error) {
-    return AuthResult(
-      success: false,
-      message: _authError(error.code),
-    );
-  } catch (error) {
-    return AuthResult(
-      success: false,
-      message: error.toString(),
-    );
+      return AuthResult(
+        success: false,
+        message: error.toString(),
+      );
+    } on FirebaseAuthException catch (error) {
+      return AuthResult(
+        success: false,
+        message: _authError(error.code),
+      );
+    } catch (error) {
+      return AuthResult(success: false, message: error.toString());
+    }
   }
 }
-}
-
