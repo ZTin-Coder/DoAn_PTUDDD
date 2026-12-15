@@ -118,6 +118,36 @@ class DestinationRepository {
     return _withTicketStock(destination);
   }
 
+  Future<String?> getDestinationImageByLegacyId(int destinationId) async {
+    final snapshot = await _firestore
+        .collection('destinations')
+        .doc(destinationId.toString())
+        .get();
+    final data = snapshot.data();
+    final coverImage = data?['coverImageUrl'];
+    if (coverImage is String &&
+        (coverImage.startsWith('https://') ||
+            coverImage.startsWith('http://'))) {
+      return coverImage;
+    }
+
+    final images = await getDestinationImages(destinationId);
+    for (final image in images) {
+      if (image.imagePath.startsWith('https://') ||
+          image.imagePath.startsWith('http://')) {
+        return image.imagePath;
+      }
+    }
+
+    if (coverImage is String && coverImage.trim().isNotEmpty) {
+      return coverImage;
+    }
+    for (final image in images) {
+      if (image.imagePath.trim().isNotEmpty) return image.imagePath;
+    }
+    return null;
+  }
+
   Future<List<DestinationImageModel>> getDestinationImages(
     int destinationId,
   ) async {

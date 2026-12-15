@@ -8,6 +8,8 @@ void main() {
     final model = NotificationModel.fromFirestore('42', {
       'legacyId': 42,
       'userId': 'uid',
+      'relatedDestinationId': 7,
+      'destinationImage': 'https://example.com/destination.jpg',
       'title': 'Đã đặt vé',
       'content': 'Đơn đã được xác nhận',
       'isRead': false,
@@ -17,7 +19,13 @@ void main() {
 
     expect(model.notificationId, 42);
     expect(model.firebaseUid, 'uid');
+    expect(
+        model.relatedDestinationImage, 'https://example.com/destination.jpg');
     expect(model.unread, isTrue);
     expect(model.toFirestore()['userId'], 'uid');
+    expect(
+      model.toFirestore()['destinationImage'],
+      'https://example.com/destination.jpg',
+    );
   });
 }

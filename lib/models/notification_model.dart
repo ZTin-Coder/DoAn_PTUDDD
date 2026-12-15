@@ -5,6 +5,7 @@ class NotificationModel {
   final int userId;
   final String? firebaseUid;
   final int? relatedDestinationId;
+  final String? relatedDestinationImage;
   final String title;
   final String content;
   final int isRead; // 0 | 1
@@ -25,6 +26,7 @@ class NotificationModel {
     required this.userId,
     this.firebaseUid,
     this.relatedDestinationId,
+    this.relatedDestinationImage,
     required this.title,
     required this.content,
     this.isRead = 0,
@@ -47,6 +49,7 @@ class NotificationModel {
       userId: (map['UserID'] as num).toInt(),
       firebaseUid: map['FirebaseUID'] as String?,
       relatedDestinationId: map['RelatedDestinationID'] as int?,
+      relatedDestinationImage: map['RelatedDestinationImage'] as String?,
       title: (map['Title'] ?? '') as String,
       content: (map['Content'] ?? '') as String,
       isRead: (map['IsRead'] as num?)?.toInt() ?? 0,
@@ -73,6 +76,7 @@ class NotificationModel {
       userId: 0,
       firebaseUid: data['userId'] as String?,
       relatedDestinationId: (data['relatedDestinationId'] as num?)?.toInt(),
+      relatedDestinationImage: data['destinationImage'] as String?,
       title: (data['title'] ?? '') as String,
       content: (data['content'] ?? '') as String,
       isRead: data['isRead'] == true ? 1 : 0,
@@ -94,6 +98,7 @@ class NotificationModel {
       'legacyId': notificationId,
       'userId': firebaseUid,
       'relatedDestinationId': relatedDestinationId,
+      'destinationImage': relatedDestinationImage,
       'relatedOrderId': relatedOrderId,
       'type': category,
       'title': title,
@@ -113,6 +118,7 @@ class NotificationModel {
       if (notificationId != null) 'NotificationID': notificationId,
       'UserID': userId,
       'RelatedDestinationID': relatedDestinationId,
+      'RelatedDestinationImage': relatedDestinationImage,
       'Title': title,
       'Content': content,
       'IsRead': isRead,
