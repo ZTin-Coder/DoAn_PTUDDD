@@ -99,6 +99,8 @@ class DestinationController extends ChangeNotifier {
     required String managerEmail,
     required bool isPublished,
     required bool isDraft,
+    List<int> thangLyTuong = const <int>[],
+    String? nhanMuaDep,
   }) async {
     await loadFormMetadata();
 
@@ -153,6 +155,8 @@ class DestinationController extends ChangeNotifier {
       managerEmail: managerEmail,
       isDraft: isDraft ? 1 : 0,
       coverImagePath: coverImagePath,
+      thangLyTuong: thangLyTuong,
+      nhanMuaDep: nhanMuaDep,
     );
 
     final allMedia = <String>[coverImagePath, ...galleryPaths];

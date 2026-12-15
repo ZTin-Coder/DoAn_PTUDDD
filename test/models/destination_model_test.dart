@@ -22,6 +22,8 @@ void main() {
       'badges': ['Di sản UNESCO'],
       'activities': ['Chèo kayak'],
       'travelStyles': ['Thiên nhiên'],
+      'thangLyTuong': [4, 5, 5, 13, 0],
+      'nhanMuaDep': '🌾 Mùa lúa chín',
       'createdAt': createdAt,
       'updatedAt': createdAt,
     });
@@ -32,10 +34,14 @@ void main() {
     expect(model.basePrice, 3850000);
     expect(model.badgeList, ['Di sản UNESCO']);
     expect(model.highlightList, ['Chèo kayak']);
+    expect(model.thangLyTuong, [4, 5]);
+    expect(model.nhanMuaDep, '🌾 Mùa lúa chín');
 
     final map = model.toFirestore();
     expect(map['legacyId'], 42);
     expect(map['basePrice'], 3850000);
+    expect(map['thangLyTuong'], [4, 5]);
+    expect(map['nhanMuaDep'], '🌾 Mùa lúa chín');
     expect(map.containsKey('managerEmail'), isFalse);
   });
 
