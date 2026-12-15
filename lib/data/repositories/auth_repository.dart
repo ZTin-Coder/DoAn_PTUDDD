@@ -81,12 +81,21 @@ class AuthRepository {
         password: password,
       );
     } on FirebaseAuthException catch (error) {
-      if (error.code != 'email-already-in-use') rethrow;
-      credential = await _auth.signInWithEmailAndPassword(
-        email: email,
-        password: password,
-      );
+  if (error.code != 'email-already-in-use') rethrow;
+
+  try {
+    credential = await _auth.signInWithEmailAndPassword(
+      email: email,
+      password: password,
+    );
+  } on FirebaseAuthException catch (loginError) {
+    if (['invalid-credential', 'wrong-password', 'user-not-found']
+        .contains(loginError.code)) {
+      throw error;
     }
+    rethrow;
+  }
+}
 
     final uid = credential.user?.uid;
     if (uid == null) {
@@ -94,7 +103,15 @@ class AuthRepository {
     }
 
     final existing = await getProfile(uid);
-    if (existing != null) return existing;
+
+    if (existing != null) {
+      await _auth.signOut();
+
+      throw FirebaseAuthException(
+        code: 'email-already-in-use',
+        message: 'Email này đã được đăng ký.',
+      );
+    }
 
     final now = FieldValue.serverTimestamp();
     final profile = UserModel(
@@ -245,7 +262,10 @@ class AuthRepository {
   Future<UserModel> loginWithGoogle() async {
   final google = GoogleSignIn.instance;
 
-  await (_googleInit ??= google.initialize());
+  await (_googleInit ??= google.initialize(
+  serverClientId:
+      '887763100575-tmqceo6ua0v63b058a6dqnl37s6bjfgs.apps.googleusercontent.com',
+));
 
   final googleUser = await google.authenticate();
   final idToken = googleUser.authentication.idToken;
