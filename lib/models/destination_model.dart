@@ -40,6 +40,8 @@ class DestinationModel {
   final String? provinceName;
   final String? region;
   final String? categoryName;
+  final List<int> thangLyTuong;
+  final String? nhanMuaDep;
 
   const DestinationModel({
     this.destinationId,
@@ -80,6 +82,8 @@ class DestinationModel {
     this.provinceName,
     this.region,
     this.categoryName,
+    this.thangLyTuong = const <int>[],
+    this.nhanMuaDep,
   });
 
   List<String> get highlightList => highlights
@@ -138,6 +142,11 @@ class DestinationModel {
       provinceName: map['ProvinceName'] as String?,
       region: map['Region'] as String?,
       categoryName: map['CategoryName'] as String?,
+      thangLyTuong: _parseIdealMonths(
+        map['ThangLyTuong'] ?? map['thangLyTuong'],
+      ),
+      nhanMuaDep:
+          (map['NhanMuaDep'] ?? map['nhanMuaDep']) as String?,
     );
   }
 
@@ -187,6 +196,8 @@ class DestinationModel {
       provinceName: data['provinceName'] as String?,
       region: data['region'] as String?,
       categoryName: data['categoryName'] as String?,
+      thangLyTuong: _parseIdealMonths(data['thangLyTuong']),
+      nhanMuaDep: data['nhanMuaDep'] as String?,
     );
   }
 
@@ -226,6 +237,8 @@ class DestinationModel {
       'provinceName': provinceName,
       'region': region,
       'categoryName': categoryName,
+      'thangLyTuong': thangLyTuong,
+      'nhanMuaDep': nhanMuaDep,
       'coverImageUrl': coverImagePath,
       'images': <Map<String, dynamic>>[],
     };
@@ -269,6 +282,8 @@ class DestinationModel {
       'ProvinceName': provinceName,
       'Region': region,
       'CategoryName': categoryName,
+      'ThangLyTuong': thangLyTuong,
+      'NhanMuaDep': nhanMuaDep,
     };
   }
 
@@ -310,6 +325,8 @@ class DestinationModel {
     String? provinceName,
     String? region,
     String? categoryName,
+    List<int>? thangLyTuong,
+    String? nhanMuaDep,
   }) {
     return DestinationModel(
       destinationId: destinationId ?? this.destinationId,
@@ -349,6 +366,25 @@ class DestinationModel {
       provinceName: provinceName ?? this.provinceName,
       region: region ?? this.region,
       categoryName: categoryName ?? this.categoryName,
+      thangLyTuong: thangLyTuong ?? this.thangLyTuong,
+      nhanMuaDep: nhanMuaDep ?? this.nhanMuaDep,
     );
   }
+}
+
+List<int> _parseIdealMonths(Object? value) {
+  if (value is! List) return const <int>[];
+  final months = value
+      .whereType<num>()
+      .where(
+        (month) =>
+            month >= 1 &&
+            month <= 12 &&
+            month == month.toInt(),
+      )
+      .map((month) => month.toInt())
+      .toSet()
+      .toList()
+    ..sort();
+  return months;
 }

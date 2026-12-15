@@ -8,6 +8,7 @@ import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
 import 'package:viet_du_ky/utils/app_routes.dart';
+import 'package:viet_du_ky/services/weather_service.dart';
 import 'package:viet_du_ky/widgets/common/app_network_image.dart';
 import 'package:viet_du_ky/widgets/common/traveler_bottom_nav.dart';
 
@@ -599,130 +600,315 @@ class _SearchViewState extends State<SearchView> {
         else
           ...results.map((dest) {
             final isFav = favCtrl.isFavorite(dest.destinationId ?? -1);
-            return GestureDetector(
-              onTap: () => Navigator.pushNamed(
+            return _SearchDestinationCard(
+              key: ValueKey(dest.destinationId ?? dest.name),
+              destination: dest,
+              isFavorite: isFav,
+              onOpen: () => Navigator.pushNamed(
                 context,
                 AppRoutes.destinationDetail,
                 arguments: dest.destinationId,
               ),
-              child: Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceContainerLowest,
-                  borderRadius: BorderRadius.circular(22),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF104C3D).withOpacity(0.05),
-                      blurRadius: 16,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
+              onToggleFavorite: () {
+                if (dest.destinationId != null) {
+                  favCtrl.toggleFavorite(dest.destinationId!);
+                }
+              },
+            );
+          }),
+      ],
+    );
+  }
+}
+
+class _SearchDestinationCard extends StatefulWidget {
+  const _SearchDestinationCard({
+    super.key,
+    required this.destination,
+    required this.isFavorite,
+    required this.onOpen,
+    required this.onToggleFavorite,
+  });
+
+  final DestinationModel destination;
+  final bool isFavorite;
+  final VoidCallback onOpen;
+  final VoidCallback onToggleFavorite;
+
+  @override
+  State<_SearchDestinationCard> createState() => _SearchDestinationCardState();
+}
+
+class _SearchDestinationCardState extends State<_SearchDestinationCard> {
+  Future<CurrentWeather>? _weatherFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadWeather();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SearchDestinationCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.destination.latitude != widget.destination.latitude ||
+        oldWidget.destination.longitude != widget.destination.longitude) {
+      _loadWeather();
+    }
+  }
+
+  void _loadWeather() {
+    final latitude = widget.destination.latitude;
+    final longitude = widget.destination.longitude;
+    _weatherFuture = latitude == null || longitude == null
+        ? null
+        : WeatherService.instance.getCurrentWeather(latitude, longitude);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<CurrentWeather>(
+      future: _weatherFuture,
+      builder: (context, snapshot) {
+        final weather = snapshot.data;
+        final seasonBadge = _buildSeasonBadge(weather);
+        final destination = widget.destination;
+
+        return GestureDetector(
+          onTap: widget.onOpen,
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(22),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF104C3D).withOpacity(0.05),
+                  blurRadius: 16,
+                  offset: const Offset(0, 4),
                 ),
-                child: Row(
-                  children: [
-                    AppNetworkImage(
-                      imageUrl:
-                          dest.coverImagePath ?? AppConstants.haLongCardUrl,
-                      width: 92,
-                      height: 92,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+              ],
+            ),
+            child: Row(
+              children: [
+                AppNetworkImage(
+                  imageUrl:
+                      destination.coverImagePath ?? AppConstants.haLongCardUrl,
+                  width: 92,
+                  height: 92,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
                         children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                '${dest.provinceName ?? 'Việt Nam'} • ${dest.duration}',
-                                style: GoogleFonts.beVietnamPro(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.secondary,
-                                ),
-                              ),
-                              GestureDetector(
-                                onTap: () {
-                                  if (dest.destinationId != null) {
-                                    favCtrl.toggleFavorite(dest.destinationId!);
-                                  }
-                                },
-                                child: Icon(
-                                  isFav
-                                      ? Icons.favorite_rounded
-                                      : Icons.favorite_border_rounded,
-                                  size: 18,
-                                  color: isFav
-                                      ? AppColors.error
-                                      : AppColors.outline,
-                                ),
-                              ),
-                            ],
+                          Expanded(
+                            child: _WeatherSummary(
+                              destination: destination,
+                              weather: weather,
+                              hasError: snapshot.hasError,
+                            ),
                           ),
-                          const SizedBox(height: 3),
+                          GestureDetector(
+                            onTap: widget.onToggleFavorite,
+                            child: Icon(
+                              widget.isFavorite
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              size: 18,
+                              color: widget.isFavorite
+                                  ? AppColors.error
+                                  : AppColors.outline,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        destination.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.beVietnamPro(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        destination.summary,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.beVietnamPro(
+                          fontSize: 12,
+                          color: AppColors.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
                           Text(
-                            dest.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            AppFormatters.formatPriceSymbol(
+                              destination.basePrice,
+                            ),
                             style: GoogleFonts.beVietnamPro(
                               fontSize: 15,
                               fontWeight: FontWeight.w700,
-                              color: AppColors.onSurface,
+                              color: AppColors.primary,
                             ),
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            dest.summary,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.beVietnamPro(
-                              fontSize: 12,
-                              color: AppColors.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
                           Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
-                                AppFormatters.formatPriceSymbol(dest.basePrice),
-                                style: GoogleFonts.beVietnamPro(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.primary,
-                                ),
+                              const Icon(
+                                Icons.star_rounded,
+                                size: 14,
+                                color: AppColors.starGold,
                               ),
-                              Row(
-                                children: [
-                                  const Icon(
-                                    Icons.star_rounded,
-                                    size: 14,
-                                    color: AppColors.starGold,
-                                  ),
-                                  const SizedBox(width: 2),
-                                  Text(
-                                    dest.avgRating.toStringAsFixed(1),
-                                    style: GoogleFonts.beVietnamPro(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
+                              const SizedBox(width: 2),
+                              Text(
+                                destination.avgRating.toStringAsFixed(1),
+                                style: GoogleFonts.beVietnamPro(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ],
                           ),
                         ],
                       ),
-                    ),
-                  ],
+                      if (seasonBadge != null) ...[
+                        const SizedBox(height: 5),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: seasonBadge,
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget? _buildSeasonBadge(CurrentWeather? weather) {
+    final destination = widget.destination;
+    final isOutdoor = destination.travelStyles
+        .split(',')
+        .map((style) => style.trim())
+        .any(
+          (style) =>
+              style == 'Thiên nhiên hoang sơ' || style == 'Trekking leo núi',
+        );
+
+    if (isOutdoor && weather != null && weather.weatherCode >= 61) {
+      return const _SeasonBadge(
+        text: '⚠️ Đang có mưa',
+        backgroundColor: Color(0xFFFFF3E0),
+        foregroundColor: Color(0xFFE65100),
+      );
+    }
+
+    if (destination.thangLyTuong.contains(DateTime.now().month)) {
+      final label = destination.nhanMuaDep?.trim();
+      return _SeasonBadge(
+        text: label == null || label.isEmpty ? '✨ Mùa đẹp nhất' : label,
+        backgroundColor: const Color(0xFFE8F3EE),
+        foregroundColor: const Color(0xFF1B4332),
+      );
+    }
+
+    return null;
+  }
+}
+
+class _WeatherSummary extends StatelessWidget {
+  const _WeatherSummary({
+    required this.destination,
+    required this.weather,
+    required this.hasError,
+  });
+
+  final DestinationModel destination;
+  final CurrentWeather? weather;
+  final bool hasError;
+
+  @override
+  Widget build(BuildContext context) {
+    final locationAndDuration =
+        '${destination.provinceName ?? 'Việt Nam'} • ${destination.duration}';
+    final summary = weather == null
+        ? locationAndDuration
+        : '$locationAndDuration • ${weather!.displayText}';
+
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            summary,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.beVietnamPro(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: AppColors.secondary,
+            ),
+          ),
+        ),
+        if (hasError)
+          const Tooltip(
+            message: 'Không thể tải dữ liệu thời tiết.',
+            child: Padding(
+              padding: EdgeInsets.only(left: 4),
+              child: Icon(
+                Icons.cloud_off_outlined,
+                size: 14,
+                color: AppColors.outline,
               ),
-            );
-          }),
+            ),
+          ),
       ],
+    );
+  }
+}
+
+class _SeasonBadge extends StatelessWidget {
+  const _SeasonBadge({
+    required this.text,
+    required this.backgroundColor,
+    required this.foregroundColor,
+  });
+
+  final String text;
+  final Color backgroundColor;
+  final Color foregroundColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: GoogleFonts.beVietnamPro(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          color: foregroundColor,
+        ),
+      ),
     );
   }
 }

@@ -31,6 +31,9 @@ class _AddDestinationViewState extends State<AddDestinationView> {
       TextEditingController(text: 'Vũ Khánh An');
   final TextEditingController _managerEmailController =
       TextEditingController(text: 'khanhan.vu@vietduky.vn');
+  final TextEditingController _idealMonthsController = TextEditingController();
+  final TextEditingController _idealSeasonLabelController =
+      TextEditingController(text: '✨ Mùa đẹp nhất');
 
   final ImagePicker _picker = ImagePicker();
 
@@ -117,6 +120,8 @@ class _AddDestinationViewState extends State<AddDestinationView> {
     _capacityController.dispose();
     _managerNameController.dispose();
     _managerEmailController.dispose();
+    _idealMonthsController.dispose();
+    _idealSeasonLabelController.dispose();
     super.dispose();
   }
 
@@ -182,6 +187,23 @@ class _AddDestinationViewState extends State<AddDestinationView> {
       return;
     }
 
+    final idealMonths = <int>{};
+    final monthEntries = _idealMonthsController.text
+        .split(RegExp(r'[,;\s]+'))
+        .where((entry) => entry.isNotEmpty);
+    for (final entry in monthEntries) {
+      final month = int.tryParse(entry);
+      if (month == null || month < 1 || month > 12) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Tháng lý tưởng phải là các số từ 1 đến 12.'),
+          ),
+        );
+        return;
+      }
+      idealMonths.add(month);
+    }
+
     setState(() => _isSaving = true);
     try {
       final lat = double.tryParse(_latController.text.trim()) ?? 20.9101;
@@ -212,6 +234,8 @@ class _AddDestinationViewState extends State<AddDestinationView> {
         managerEmail: _managerEmailController.text.trim(),
         isPublished: _isPublished,
         isDraft: asDraft,
+        thangLyTuong: idealMonths.toList()..sort(),
+        nhanMuaDep: _idealSeasonLabelController.text.trim(),
       );
 
       await AdminController.instance.loadAdminData();
@@ -449,6 +473,23 @@ class _AddDestinationViewState extends State<AddDestinationView> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _idealMonthsController,
+            keyboardType: TextInputType.text,
+            decoration: const InputDecoration(
+              labelText: 'Tháng lý tưởng (1-12)',
+              hintText: 'Ví dụ: 4, 5, 6 hoặc 9-11 nhập thành 9, 10, 11',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _idealSeasonLabelController,
+            decoration: const InputDecoration(
+              labelText: 'Nhãn mùa đẹp',
+              hintText: 'Ví dụ: 🌾 Mùa lúa chín',
+            ),
           ),
           const SizedBox(height: 12),
           TextField(
