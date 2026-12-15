@@ -6,6 +6,7 @@ import 'package:viet_du_ky/providers/destination_controller.dart';
 import 'package:viet_du_ky/providers/favorite_controller.dart';
 import 'package:viet_du_ky/providers/review_controller.dart';
 import 'package:viet_du_ky/models/destination_model.dart';
+import 'package:viet_du_ky/services/directions_service.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
@@ -27,6 +28,7 @@ class DestinationDetailView extends StatefulWidget {
 class _DestinationDetailViewState extends State<DestinationDetailView> {
   int _selectedGalleryIndex = 0;
   bool _isDescriptionExpanded = false;
+  bool _isOpeningDirections = false;
 
   @override
   void initState() {
@@ -60,6 +62,39 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
     await BookingController.instance.initBookingSession(dest);
     if (!mounted) return;
     Navigator.pushNamed(context, AppRoutes.bookingDetail);
+  }
+
+  Future<void> _handleDirections(DestinationModel dest) async {
+    final latitude = dest.latitude;
+    final longitude = dest.longitude;
+    if (latitude == null || longitude == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Địa điểm này chưa có tọa độ để chỉ đường.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isOpeningDirections = true);
+    try {
+      await DirectionsService().chiDuongDenDiaDiem(latitude, longitude);
+    } on DirectionsException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.message)),
+        );
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Không thể mở chỉ đường: $error\n$stackTrace');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Không thể mở chỉ đường lúc này.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isOpeningDirections = false);
+    }
   }
 
   @override
@@ -675,6 +710,24 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
                     ),
                   ),
                 ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed:
+                  _isOpeningDirections ? null : () => _handleDirections(dest),
+              icon: _isOpeningDirections
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.directions_rounded),
+              label: Text(
+                _isOpeningDirections ? 'Đang lấy vị trí...' : 'Chỉ đường',
               ),
             ),
           ),
