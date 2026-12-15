@@ -203,6 +203,14 @@ class BookingController extends ChangeNotifier {
     await loadMyOrders();
   }
 
+  Future<OrderModel?> loadOrder(int orderId) {
+    final uid = AuthController.instance.currentUser?.firebaseUid;
+    if (uid == null) {
+      throw StateError('Vui lòng đăng nhập để xem đơn đặt vé.');
+    }
+    return _bookingRepository.getOrderById(uid: uid, orderId: orderId);
+  }
+
   Future<List<OrderDetailModel>> loadOrderDetails(int orderId) =>
       _bookingRepository.getOrderDetails(orderId);
 

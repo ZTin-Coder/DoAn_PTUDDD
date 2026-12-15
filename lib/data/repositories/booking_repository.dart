@@ -22,6 +22,19 @@ class BookingRepository {
         .toList(growable: false);
   }
 
+  Future<OrderModel?> getOrderById({
+    required String uid,
+    required int orderId,
+  }) async {
+    final snapshot =
+        await _firestore.collection('orders').doc(orderId.toString()).get();
+    final data = snapshot.data();
+    if (!snapshot.exists || data == null || data['userId'] != uid) {
+      return null;
+    }
+    return OrderModel.fromFirestore(snapshot.id, data);
+  }
+
   Future<List<OrderDetailModel>> getOrderDetails(int orderId) async {
     final snapshot = await _firestore
         .collection('orders')
@@ -196,8 +209,14 @@ class BookingRepository {
         throw StateError('Tổng tiền không khớp với giá vé hiện tại.');
       }
 
+      final destinationData = destination.data()!;
+      final destinationName = destinationData['name'] as String?;
       final orderData = order.toFirestore()
         ..['items'] = items
+        ..['destinationName'] = destinationName
+        ..['destinationImage'] = destinationData['coverImageUrl']
+        ..['destinationDuration'] = destinationData['duration']
+        ..['provinceName'] = destinationData['provinceName']
         ..['bookingDate'] = _parseVisitDate(order.bookingDate)
         ..['visitDate'] = _parseVisitDate(order.bookingDate)
         ..['paymentMode'] = 'DEMO'
@@ -224,11 +243,12 @@ class BookingRepository {
       final notificationData = {
         'userId': uid,
         'relatedDestinationId': order.destinationId,
+        'destinationImage': destinationData['coverImageUrl'],
         'relatedOrderId': requestId,
         'relatedOrderStatus': 'PAID',
         'relatedOrderItems': items,
         'type': 'tour',
-        'title': 'Đặt vé DEMO thành công',
+        'title': 'Đặt vé ${destinationName ?? 'hành trình'} thành công',
         'content': 'Đơn ${order.orderCode} đã được xác nhận mô phỏng.',
         'isRead': false,
         'createdAt': FieldValue.serverTimestamp(),

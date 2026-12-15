@@ -2,11 +2,17 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:viet_du_ky/providers/notification_controller.dart';
 import 'package:viet_du_ky/models/notification_model.dart';
+import 'package:viet_du_ky/models/order_detail_model.dart';
+import 'package:viet_du_ky/models/order_model.dart';
+import 'package:viet_du_ky/providers/booking_controller.dart';
+import 'package:viet_du_ky/providers/destination_controller.dart';
+import 'package:viet_du_ky/providers/notification_controller.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
+import 'package:viet_du_ky/utils/app_formatters.dart';
 import 'package:viet_du_ky/utils/app_routes.dart';
+import 'package:viet_du_ky/widgets/common/app_network_image.dart';
 
 class NotificationView extends StatefulWidget {
   const NotificationView({super.key});
@@ -22,6 +28,9 @@ class _NotificationViewState extends State<NotificationView> {
     {'code': 'promo', 'label': 'Ưu đãi & Quà'},
     {'code': 'system', 'label': 'Hệ thống'},
   ];
+
+  bool _isOpeningOrder = false;
+  final Map<int, Future<String?>> _destinationImageFutures = {};
 
   @override
   void initState() {
@@ -290,12 +299,14 @@ class _NotificationViewState extends State<NotificationView> {
     NotificationController notifCtrl,
   ) {
     return GestureDetector(
-      onTap: () {
+      onTap: () async {
         if (n.unread && n.notificationId != null) {
           notifCtrl.markAsRead(n.notificationId!);
         }
         if (n.labelTag == 'Kiểm duyệt' && n.relatedOrderId != null) {
           Navigator.pushNamed(context, AppRoutes.myTours, arguments: 'history');
+        } else if (n.relatedOrderId != null) {
+          await _showOrderDetails(n);
         } else if (n.relatedDestinationId != null) {
           Navigator.pushNamed(
             context,
@@ -387,23 +398,50 @@ class _NotificationViewState extends State<NotificationView> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Text(
-              n.title,
-              style: GoogleFonts.beVietnamPro(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: AppColors.onSurface,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              n.content,
-              style: GoogleFonts.beVietnamPro(
-                fontSize: 12,
-                height: 1.45,
-                color: AppColors.onSurfaceVariant,
-              ),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (n.relatedDestinationId != null ||
+                    n.relatedDestinationImage != null) ...[
+                  _buildDestinationImage(
+                    imageUrl: n.relatedDestinationImage,
+                    destinationId: n.relatedDestinationId,
+                    width: 76,
+                    height: 76,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        n.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.beVietnamPro(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        n.content,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.beVietnamPro(
+                          fontSize: 12,
+                          height: 1.4,
+                          color: AppColors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
             if (n.ticketCode != null || n.seatInfo != null) ...[
               const SizedBox(height: 10),
@@ -503,6 +541,483 @@ class _NotificationViewState extends State<NotificationView> {
           ],
         ),
       ),
+    );
+  }
+
+  Future<void> _showOrderDetails(NotificationModel notification) async {
+    if (_isOpeningOrder) return;
+    final orderId = notification.relatedOrderId;
+    if (orderId == null) return;
+    setState(() => _isOpeningOrder = true);
+
+    try {
+      final order = await BookingController.instance.loadOrder(orderId);
+      if (!mounted) return;
+      if (order == null) {
+        _showOrderError('Không tìm thấy đơn đặt vé này.');
+        return;
+      }
+
+      final details =
+          await BookingController.instance.loadOrderDetails(orderId);
+      final payment = await BookingController.instance.loadPayment(orderId);
+      if (!mounted) return;
+
+      final destinationName = order.destinationName ??
+          notification.title
+              .replaceFirst('Đặt vé ', '')
+              .replaceFirst(' thành công', '');
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => Dialog(
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          backgroundColor: Colors.transparent,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 480,
+              maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.84,
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(28),
+              child: ColoredBox(
+                color: AppColors.surface,
+                child: Column(
+                  children: [
+                    SizedBox(
+                      height: 176,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          _buildDestinationImage(
+                            imageUrl: _firstNonEmptyImage([
+                              order.destinationImage,
+                              notification.relatedDestinationImage,
+                            ]),
+                            destinationId: notification.relatedDestinationId,
+                          ),
+                          const DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Color(0x00000000),
+                                  Color(0xCC000000),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            top: 10,
+                            right: 10,
+                            child: IconButton(
+                              onPressed: () => Navigator.pop(dialogContext),
+                              style: IconButton.styleFrom(
+                                backgroundColor: Colors.black45,
+                                foregroundColor: Colors.white,
+                              ),
+                              icon: const Icon(Icons.close_rounded),
+                              tooltip: 'Đóng',
+                            ),
+                          ),
+                          Positioned(
+                            left: 18,
+                            right: 18,
+                            bottom: 16,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  destinationName,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.beVietnamPro(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  'Mã đơn: ${order.orderCode}',
+                                  style: GoogleFonts.beVietnamPro(
+                                    fontSize: 12,
+                                    color: Colors.white.withOpacity(0.9),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(20, 18, 20, 22),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildTripSummary(order),
+                            const SizedBox(height: 22),
+                            _buildDetailHeading(
+                              'Thông tin du khách',
+                              Icons.person_outline_rounded,
+                            ),
+                            const SizedBox(height: 12),
+                            _buildOrderInfoRow('Người đặt', order.contactName),
+                            const SizedBox(height: 10),
+                            _buildOrderInfoRow(
+                              'Số điện thoại',
+                              order.contactPhone,
+                            ),
+                            const SizedBox(height: 10),
+                            _buildOrderInfoRow('Email', order.contactEmail),
+                            if (order.specialRequest?.isNotEmpty ?? false) ...[
+                              const SizedBox(height: 10),
+                              _buildOrderInfoRow(
+                                'Yêu cầu',
+                                order.specialRequest!,
+                              ),
+                            ],
+                            const SizedBox(height: 22),
+                            _buildDetailHeading(
+                              'Vé đã đặt',
+                              Icons.confirmation_number_outlined,
+                            ),
+                            const SizedBox(height: 12),
+                            for (var index = 0;
+                                index < details.length;
+                                index++) ...[
+                              if (index > 0)
+                                const Divider(height: 20, thickness: 0.7),
+                              _buildTicketDetail(details[index]),
+                            ],
+                            const SizedBox(height: 22),
+                            _buildDetailHeading(
+                              'Thanh toán',
+                              Icons.receipt_long_outlined,
+                            ),
+                            const SizedBox(height: 12),
+                            _buildOrderInfoRow(
+                              'Trạng thái',
+                              payment?.status ?? 'CHƯA XÁC ĐỊNH',
+                            ),
+                            const SizedBox(height: 10),
+                            _buildOrderInfoRow(
+                              'Voucher',
+                              order.voucherCode ?? 'Không sử dụng',
+                            ),
+                            const SizedBox(height: 10),
+                            _buildOrderInfoRow(
+                              'Thuế',
+                              AppFormatters.formatCurrency(order.taxAmount),
+                            ),
+                            const SizedBox(height: 16),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 14,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.secondaryContainer
+                                    .withOpacity(0.45),
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    'Tổng thanh toán',
+                                    style: GoogleFonts.beVietnamPro(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.onSurface,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Flexible(
+                                    child: Text(
+                                      AppFormatters.formatCurrency(
+                                        order.totalAmount,
+                                      ),
+                                      textAlign: TextAlign.end,
+                                      style: GoogleFonts.beVietnamPro(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.primary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        _showOrderError('Không thể tải chi tiết đơn: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _isOpeningOrder = false);
+    }
+  }
+
+  Widget _buildDestinationImage({
+    required String? imageUrl,
+    required int? destinationId,
+    double? width,
+    double? height,
+    BorderRadius? borderRadius,
+  }) {
+    final storedImage = _firstNonEmptyImage([imageUrl]);
+    if (destinationId == null ||
+        (storedImage != null && _isRemoteImage(storedImage))) {
+      return AppNetworkImage(
+        imageUrl: storedImage,
+        width: width,
+        height: height,
+        borderRadius: borderRadius,
+      );
+    }
+
+    return FutureBuilder<String?>(
+      future: _destinationImageFutures.putIfAbsent(
+        destinationId,
+        () => DestinationController.instance.loadDestinationImage(
+          destinationId,
+        ),
+      ),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          if (storedImage != null) {
+            return AppNetworkImage(
+              imageUrl: storedImage,
+              width: width,
+              height: height,
+              borderRadius: borderRadius,
+            );
+          }
+          return Tooltip(
+            message: 'Không thể tải ảnh địa danh.',
+            child: Container(
+              width: width,
+              height: height,
+              decoration: BoxDecoration(
+                color: AppColors.surfaceContainerHigh,
+                borderRadius: borderRadius,
+              ),
+              alignment: Alignment.center,
+              child: const Icon(
+                Icons.broken_image_outlined,
+                color: AppColors.outline,
+              ),
+            ),
+          );
+        }
+        return AppNetworkImage(
+          imageUrl: snapshot.data ?? storedImage,
+          width: width,
+          height: height,
+          borderRadius: borderRadius,
+        );
+      },
+    );
+  }
+
+  String? _firstNonEmptyImage(List<String?> candidates) {
+    for (final candidate in candidates) {
+      final trimmed = candidate?.trim();
+      if (trimmed != null && trimmed.isNotEmpty) return trimmed;
+    }
+    return null;
+  }
+
+  bool _isRemoteImage(String image) =>
+      image.startsWith('https://') || image.startsWith('http://');
+
+  Widget _buildTripSummary(OrderModel order) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _buildSummaryItem(
+                  Icons.calendar_today_rounded,
+                  'Ngày tham quan',
+                  _formatBookingDate(order.bookingDate),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: _buildSummaryItem(
+                  Icons.group_outlined,
+                  'Hành khách',
+                  order.guestSummaryText,
+                ),
+              ),
+            ],
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 14),
+            child: Divider(height: 1),
+          ),
+          _buildOrderInfoRow('Hạng dịch vụ', order.cabinClass),
+          const SizedBox(height: 10),
+          _buildOrderInfoRow('Điểm đón', order.pickupPoint),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSummaryItem(IconData icon, String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 15, color: AppColors.secondary),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.beVietnamPro(
+                  fontSize: 11,
+                  color: AppColors.outline,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          value.isEmpty ? 'Chưa cập nhật' : value,
+          style: GoogleFonts.beVietnamPro(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: AppColors.onSurface,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDetailHeading(String title, IconData icon) {
+    return Row(
+      children: [
+        Icon(icon, size: 19, color: AppColors.primary),
+        const SizedBox(width: 8),
+        Text(
+          title,
+          style: GoogleFonts.beVietnamPro(
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            color: AppColors.primary,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOrderInfoRow(String label, String value) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 96,
+          child: Text(
+            label,
+            style: GoogleFonts.beVietnamPro(
+              fontSize: 12,
+              color: AppColors.outline,
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            value.isEmpty ? 'Chưa cập nhật' : value,
+            style: GoogleFonts.beVietnamPro(
+              fontSize: 12,
+              height: 1.4,
+              fontWeight: FontWeight.w600,
+              color: AppColors.onSurface,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _formatBookingDate(String value) {
+    final date = DateTime.tryParse(value);
+    if (date == null) return value;
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    return '$day/$month/${date.year}';
+  }
+
+  Widget _buildTicketDetail(OrderDetailModel detail) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '${detail.ticketName ?? 'Vé'} × ${detail.quantity}',
+                style: GoogleFonts.beVietnamPro(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.onSurface,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              AppFormatters.formatCurrency(detail.subTotal),
+              style: GoogleFonts.beVietnamPro(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppColors.primary,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 5),
+        Text(
+          'Đơn giá ${AppFormatters.formatCurrency(detail.unitPrice)}',
+          style: GoogleFonts.beVietnamPro(
+            fontSize: 11,
+            color: AppColors.outline,
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _showOrderError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
     );
   }
 
