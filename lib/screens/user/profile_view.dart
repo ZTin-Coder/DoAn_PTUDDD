@@ -4,14 +4,16 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:viet_du_ky/providers/auth_controller.dart';
 import 'package:viet_du_ky/providers/notification_controller.dart';
 import 'package:viet_du_ky/providers/profile_controller.dart';
+import 'package:viet_du_ky/providers/wallet_controller.dart';
 import 'package:viet_du_ky/models/user_model.dart';
 import 'package:viet_du_ky/screens/user/security_settings_view.dart';
+import 'package:viet_du_ky/screens/wallet/wallet_top_up_sheet.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
 import 'package:viet_du_ky/utils/app_routes.dart';
-import 'package:viet_du_ky/widgets/common/app_network_image.dart';
 import 'package:viet_du_ky/widgets/common/traveler_bottom_nav.dart';
+import 'package:viet_du_ky/widgets/common/user_avatar.dart';
 
 class ProfileView extends StatefulWidget {
   const ProfileView({super.key});
@@ -27,10 +29,12 @@ class _ProfileViewState extends State<ProfileView> {
     ProfileController.instance.addListener(_onChanged);
     AuthController.instance.addListener(_onChanged);
     NotificationController.instance.addListener(_onChanged);
+    WalletController.instance.addListener(_onChanged);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ProfileController.instance.loadProfileStats();
       NotificationController.instance.loadNotifications();
+      WalletController.instance.watchWalletData();
     });
   }
 
@@ -39,6 +43,7 @@ class _ProfileViewState extends State<ProfileView> {
     ProfileController.instance.removeListener(_onChanged);
     AuthController.instance.removeListener(_onChanged);
     NotificationController.instance.removeListener(_onChanged);
+    WalletController.instance.removeListener(_onChanged);
     super.dispose();
   }
 
@@ -168,67 +173,8 @@ class _ProfileViewState extends State<ProfileView> {
     );
   }
 
-  void _showTopUpWalletDialog(UserModel user) {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surfaceContainerLowest,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: Text(
-          'Nạp tiền Ví Du Ký Pay',
-          style: GoogleFonts.beVietnamPro(
-            fontSize: 17,
-            fontWeight: FontWeight.w700,
-            color: AppColors.primary,
-          ),
-        ),
-        content: Text(
-          'Số dư hiện tại: ${AppFormatters.formatCurrency(user.walletBalance)}.\n'
-          'Xác nhận nạp nhanh +1.000.000đ từ thẻ liên kết ngân hàng?',
-          style: GoogleFonts.beVietnamPro(
-            fontSize: 13,
-            height: 1.45,
-            color: AppColors.onSurfaceVariant,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(
-              'Hủy',
-              style: GoogleFonts.beVietnamPro(color: AppColors.outline),
-            ),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: AppColors.onPrimary,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(999),
-              ),
-            ),
-            onPressed: () async {
-              if (!mounted) return;
-              Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  behavior: SnackBarBehavior.floating,
-                  backgroundColor: AppColors.secondary,
-                  content: Text(
-                    'Nạp ví thật chưa được triển khai; không phát sinh giao dịch.',
-                    style: GoogleFonts.beVietnamPro(fontSize: 12),
-                  ),
-                ),
-              );
-            },
-            child: Text(
-              'Nạp +1.000.000đ',
-              style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w700),
-            ),
-          ),
-        ],
-      ),
-    );
+  Future<void> _openTopUpSheet() async {
+    await WalletTopUpSheet.show(context);
   }
 
   Future<void> _handleLogout() async {
@@ -252,7 +198,6 @@ class _ProfileViewState extends State<ProfileView> {
           passwordHash: '',
           fullName: 'Lê Nguyễn Hà Phương',
           phone: '0988 123 410',
-          avatarPath: AppConstants.profileMainAvatarUrl,
           createdAt: '',
           updatedAt: '',
           userCode: '#VDK-202',
@@ -406,12 +351,9 @@ class _ProfileViewState extends State<ProfileView> {
                   shape: BoxShape.circle,
                   border: Border.all(color: AppColors.secondary, width: 2),
                 ),
-                child: AppNetworkImage(
-                  imageUrl:
-                      user.avatarPath ?? AppConstants.profileMainAvatarUrl,
-                  width: 68,
-                  height: 68,
-                  borderRadius: BorderRadius.circular(999),
+                child: UserAvatar(
+                  imageUrl: user.avatarPath,
+                  size: 68,
                 ),
               ),
               Positioned(
@@ -662,31 +604,61 @@ class _ProfileViewState extends State<ProfileView> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'SỐ DƯ VÍ DU KÝ PAY',
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.5,
-                      color: AppColors.primaryFixed,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'SỐ DƯ VÍ DU KÝ PAY',
+                      style: GoogleFonts.beVietnamPro(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.5,
+                        color: AppColors.primaryFixed,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    AppFormatters.formatCurrency(user.walletBalance),
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                    const SizedBox(height: 2),
+                    Text(
+                      AppFormatters.formatCurrency(user.walletBalance),
+                      style: GoogleFonts.beVietnamPro(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 4),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => Navigator.pushNamed(
+                        context,
+                        AppRoutes.walletHistory,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Lịch sử giao dịch',
+                            style: GoogleFonts.beVietnamPro(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.secondaryFixed,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          const Icon(
+                            Icons.chevron_right_rounded,
+                            size: 15,
+                            color: AppColors.secondaryFixed,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 12),
               SizedBox(
-                height: 36,
+                height: 38,
                 child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.secondaryFixed,
@@ -697,7 +669,7 @@ class _ProfileViewState extends State<ProfileView> {
                       borderRadius: BorderRadius.circular(999),
                     ),
                   ),
-                  onPressed: () => _showTopUpWalletDialog(user),
+                  onPressed: _openTopUpSheet,
                   icon: const Icon(Icons.add_card_rounded, size: 16),
                   label: Text(
                     'Nạp ví nhanh',
@@ -747,6 +719,13 @@ class _ProfileViewState extends State<ProfileView> {
             subtitle: 'Danh sách địa danh yêu thích của bạn',
             onTap: () =>
                 Navigator.pushReplacementNamed(context, AppRoutes.myTours),
+          ),
+          _buildDivider(),
+          _buildMenuTile(
+            icon: Icons.account_balance_wallet_outlined,
+            title: 'Lịch sử giao dịch Ví Du Ký Pay',
+            subtitle: 'Theo dõi giao dịch nạp QR, thẻ và thanh toán',
+            onTap: () => Navigator.pushNamed(context, AppRoutes.walletHistory),
           ),
           _buildDivider(),
           _buildMenuTile(

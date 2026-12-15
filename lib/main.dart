@@ -14,8 +14,10 @@ import 'package:viet_du_ky/providers/payment_controller.dart';
 import 'package:viet_du_ky/providers/profile_controller.dart';
 import 'package:viet_du_ky/providers/review_controller.dart';
 import 'package:viet_du_ky/providers/search_controller.dart';
+import 'package:viet_du_ky/providers/wallet_controller.dart';
 import 'package:viet_du_ky/firebase_options.dart';
 import 'package:viet_du_ky/models/order_model.dart';
+import 'package:viet_du_ky/models/wallet_transaction_model.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_routes.dart';
 import 'package:viet_du_ky/screens/admin/add_destination_view.dart';
@@ -37,6 +39,8 @@ import 'package:viet_du_ky/screens/user/my_tours_view.dart';
 import 'package:viet_du_ky/screens/user/notification_view.dart';
 import 'package:viet_du_ky/screens/user/profile_view.dart';
 import 'package:viet_du_ky/screens/user/write_review_view.dart';
+import 'package:viet_du_ky/screens/wallet/wallet_history_view.dart';
+import 'package:viet_du_ky/screens/wallet/wallet_payment_simulation_view.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -74,6 +78,7 @@ Future<void> main() async {
         BookingController.instance.loadMyOrders(),
         NotificationController.instance.loadNotifications(),
         ProfileController.instance.loadProfileStats(),
+        WalletController.instance.watchWalletData(),
       ]);
       initialRoute = AppRoutes.home;
     }
@@ -179,6 +184,9 @@ class VietDuKyApp extends StatelessWidget {
         ChangeNotifierProvider<SearchDestinationController>.value(
           value: SearchDestinationController.instance,
         ),
+        ChangeNotifierProvider<WalletController>.value(
+          value: WalletController.instance,
+        ),
       ],
       child: MaterialApp(
         title: 'Việt Du Ký',
@@ -230,6 +238,16 @@ class VietDuKyApp extends StatelessWidget {
         return _buildPageRoute(const CheckoutView(), settings);
       case AppRoutes.notifications:
         return _buildPageRoute(const NotificationView(), settings);
+      case AppRoutes.walletHistory:
+        return _buildPageRoute(const WalletHistoryView(), settings);
+      case AppRoutes.walletPaymentSimulation:
+        final tx = settings.arguments;
+        return _buildPageRoute(
+          tx is WalletTransactionModel
+              ? WalletPaymentSimulationView(transaction: tx)
+              : const WalletHistoryView(),
+          settings,
+        );
       case AppRoutes.writeReview:
         final order = settings.arguments;
         return _buildPageRoute(

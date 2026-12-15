@@ -31,6 +31,10 @@ class PaymentModel {
         return 'Thẻ Visa, Master, JCB';
       case 'MOMO':
         return 'Ví MoMo / Apple Pay';
+      case 'BANK_QR':
+        return 'Chuyển khoản / Quét mã QR';
+      case 'BANK_CARD':
+        return 'Thẻ ngân hàng / Thẻ quốc tế';
       default:
         return paymentMethod;
     }

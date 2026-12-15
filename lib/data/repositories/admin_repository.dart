@@ -182,6 +182,26 @@ class AdminRepository {
       final ticketSnapshots = await Future.wait(
         ticketRefs.map(transaction.get),
       );
+      final destinationId = (orderData['destinationId'] as num?)?.toInt();
+      var destinationName = orderData['destinationName'] as String?;
+      var destinationImage = orderData['destinationImage'] as String?;
+      if (destinationId != null &&
+          destinationId > 0 &&
+          ((destinationName?.trim().isEmpty ?? true) ||
+              (destinationImage?.trim().isEmpty ?? true))) {
+        final destinationSnapshot = await transaction.get(
+          _firestore.collection('destinations').doc(destinationId.toString()),
+        );
+        final destinationData = destinationSnapshot.data();
+        if (destinationData != null) {
+          if (destinationName?.trim().isEmpty ?? true) {
+            destinationName = destinationData['name'] as String?;
+          }
+          if (destinationImage?.trim().isEmpty ?? true) {
+            destinationImage = destinationData['coverImageUrl'] as String?;
+          }
+        }
+      }
 
       for (var i = 0; i < items.length; i++) {
         final item = items[i] as Map;
@@ -201,6 +221,10 @@ class AdminRepository {
 
       transaction.set(orderRef, {
         ...orderData,
+        if (destinationName != null && destinationName.trim().isNotEmpty)
+          'destinationName': destinationName.trim(),
+        if (destinationImage != null && destinationImage.trim().isNotEmpty)
+          'destinationImage': destinationImage.trim(),
         'status': 'CANCELLED',
         'subStatus': subStatus,
         'inventoryReleased': true,
@@ -214,11 +238,16 @@ class AdminRepository {
       });
       transaction.set(notificationRef, {
         'userId': orderData['userId'],
+        'relatedDestinationId': orderData['destinationId'],
+        'destinationImage': destinationImage,
         'relatedOrderId': orderId,
         'relatedOrderStatus': 'CANCELLED',
         'relatedOrderItems': items,
         'type': 'tour',
-        'title': 'Đơn DEMO đã được admin hủy',
+        'labelTag': 'Hành trình',
+        'title': destinationName != null && destinationName.trim().isNotEmpty
+            ? 'Đặt vé ${destinationName.trim()} đã bị hủy'
+            : 'Đặt vé đã bị hủy',
         'content': reason,
         'isRead': false,
         'createdAt': FieldValue.serverTimestamp(),

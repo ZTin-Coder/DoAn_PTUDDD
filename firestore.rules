@@ -396,6 +396,52 @@ function validNewTicketMutation(ticketId) {
 }
 
 
+    function validWalletTopUp(txId) {
+      let tx = get(
+        /databases/$(database)/documents/walletTransactions/$(txId)
+      );
+      let afterTx = getAfter(
+        /databases/$(database)/documents/walletTransactions/$(txId)
+      );
+      let currentBalance =
+        'walletBalance' in resource.data && resource.data.walletBalance is number
+          ? resource.data.walletBalance
+          : 0;
+
+      return txId is string
+        && tx != null
+        && afterTx != null
+        && tx.data.userId == request.auth.uid
+        && tx.data.type == 'DEPOSIT'
+        && tx.data.mode == 'DEMO'
+        && (
+          tx.data.paymentMethod == 'BANK_QR'
+          || tx.data.paymentMethod == 'BANK_CARD'
+        )
+        && tx.data.status == 'PENDING'
+        && tx.data.amount is int
+        && tx.data.amount >= 50000
+        && afterTx.data.status == 'SUCCESS'
+        && request.resource.data.walletBalance is int
+        && request.resource.data.walletBalance == currentBalance + tx.data.amount;
+    }
+
+    function validWalletBalanceIncrement(amount) {
+      let beforeUser =
+        get(/databases/$(database)/documents/users/$(request.auth.uid));
+      let afterUser =
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid));
+      let beforeBalance =
+        'walletBalance' in beforeUser.data && beforeUser.data.walletBalance is number
+          ? beforeUser.data.walletBalance
+          : 0;
+
+      return beforeUser != null
+        && afterUser != null
+        && afterUser.data.walletBalance is number
+        && afterUser.data.walletBalance == beforeBalance + amount;
+    }
+
     // ==========================================
     // USERS
     // ==========================================
@@ -440,6 +486,18 @@ function validNewTicketMutation(ticketId) {
         )
         && request.resource.data.role == resource.data.role
         && request.resource.data.status == resource.data.status;
+
+      allow update: if signedIn()
+        && request.auth.uid == uid
+        && isActive()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'walletBalance',
+            'lastWalletTxId',
+            'updatedAt'
+          ])
+        && request.resource.data.lastWalletTxId is string
+        && validWalletTopUp(request.resource.data.lastWalletTxId);
 
       allow update: if isAdmin()
         && request.resource.data.status != 'CANCELLED'
@@ -735,6 +793,17 @@ function validNewTicketMutation(ticketId) {
           )
           && request.resource.data.relatedOrderItems is list
           && request.resource.data.relatedOrderItems.size() >= 1
+        )
+        || (
+          isActive()
+          && request.resource.data.userId == request.auth.uid
+          && request.resource.data.relatedWalletTxId is string
+          && getAfter(
+            /databases/$(database)/documents/walletTransactions/$(request.resource.data.relatedWalletTxId)
+          ).data.userId == request.auth.uid
+          && getAfter(
+            /databases/$(database)/documents/walletTransactions/$(request.resource.data.relatedWalletTxId)
+          ).data.status == 'SUCCESS'
         );
 
       allow delete: if false;
@@ -1039,6 +1108,56 @@ match /orders/{orderId} {
         && getAfter(
           /databases/$(database)/documents/orders/$(resource.data.orderId)
         ).data.inventoryReleased == true;
+
+      allow delete: if false;
+    }
+
+    // ==========================================
+    // WALLET TRANSACTIONS (DU KY PAY)
+    // ==========================================
+
+    match /walletTransactions/{txId} {
+      allow read: if isActive()
+        && (
+          resource == null
+          || resource.data.userId == request.auth.uid
+          || isAdmin()
+        );
+
+      allow create: if isActive()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.transactionCode is string
+        && request.resource.data.transactionCode == txId
+        && request.resource.data.type == 'DEPOSIT'
+        && request.resource.data.mode == 'DEMO'
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.amount is int
+        && request.resource.data.amount >= 50000
+        && request.resource.data.fee is int
+        && request.resource.data.fee == 0
+        && (
+          request.resource.data.paymentMethod == 'BANK_QR'
+          || request.resource.data.paymentMethod == 'BANK_CARD'
+        );
+
+      allow update: if isActive()
+        && resource.data.userId == request.auth.uid
+        && resource.data.type == 'DEPOSIT'
+        && resource.data.mode == 'DEMO'
+        && resource.data.status == 'PENDING'
+        && (
+          (
+            request.resource.data.status == 'CANCELLED'
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['status', 'updatedAt'])
+          )
+          || (
+            request.resource.data.status == 'SUCCESS'
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['status', 'sourceAccount', 'completedAt', 'updatedAt'])
+            && validWalletBalanceIncrement(resource.data.amount)
+          )
+        );
 
       allow delete: if false;
     }

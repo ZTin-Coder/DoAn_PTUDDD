@@ -69,6 +69,9 @@ class DestinationController extends ChangeNotifier {
   Future<String?> loadDestinationImage(int destinationId) =>
       _repository.getDestinationImageByLegacyId(destinationId);
 
+  Future<String?> loadDestinationName(int destinationId) =>
+      _repository.getDestinationNameByLegacyId(destinationId);
+
   Future<void> loadFormMetadata() async {
     try {
       _provinces = await _repository.getProvinces();
