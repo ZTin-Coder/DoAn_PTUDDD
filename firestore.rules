@@ -361,33 +361,28 @@ function validNewTicketMutation(ticketId) {
 
 
     function validWalletTopUp(txId) {
-      let tx = get(
-        /databases/$(database)/documents/walletTransactions/$(txId)
-      );
-      let afterTx = getAfter(
-        /databases/$(database)/documents/walletTransactions/$(txId)
-      );
+      let txPath = /databases/$(database)/documents/walletTransactions/$(txId);
       let currentBalance =
         'walletBalance' in resource.data && resource.data.walletBalance is number
           ? resource.data.walletBalance
           : 0;
 
       return txId is string
-        && tx != null
-        && afterTx != null
-        && tx.data.userId == request.auth.uid
-        && tx.data.type == 'DEPOSIT'
-        && tx.data.mode == 'DEMO'
+        && exists(txPath)
+        && existsAfter(txPath)
+        && get(txPath).data.userId == request.auth.uid
+        && get(txPath).data.type == 'DEPOSIT'
+        && get(txPath).data.mode == 'DEMO'
         && (
-          tx.data.paymentMethod == 'BANK_QR'
-          || tx.data.paymentMethod == 'BANK_CARD'
+          get(txPath).data.paymentMethod == 'BANK_QR'
+          || get(txPath).data.paymentMethod == 'BANK_CARD'
         )
-        && tx.data.status == 'PENDING'
-        && tx.data.amount is int
-        && tx.data.amount >= 50000
-        && afterTx.data.status == 'SUCCESS'
+        && get(txPath).data.status == 'PENDING'
+        && get(txPath).data.amount is int
+        && get(txPath).data.amount >= 50000
+        && getAfter(txPath).data.status == 'SUCCESS'
         && request.resource.data.walletBalance is int
-        && request.resource.data.walletBalance == currentBalance + tx.data.amount;
+        && request.resource.data.walletBalance == currentBalance + get(txPath).data.amount;
     }
 
     // Thanh toán đặt tour bằng Ví Du Ký Pay: trừ số dư trong CÙNG transaction
@@ -458,12 +453,14 @@ function validNewTicketMutation(ticketId) {
         );
     }
 
+    function matchesRefundPct(total, pct, amount) {
+      let expected = math.round(float(total) * float(pct) / 100.0);
+      return amount >= expected - 1 && amount <= expected + 1;
+    }
+
     function validPolicyRefundAmount(beforeOrder, afterOrder, amount) {
       let isAdminAction = isAdmin() && !('refundPercent' in afterOrder.data);
       let pct = expectedTravelerRefundPercent(beforeOrder);
-      let expectedPctAmount = pct > 0
-        ? math.round(float(beforeOrder.data.totalAmount) * float(pct) / 100.0)
-        : 0;
       return isAdminAction
         ? (
           beforeOrder.data.paymentMethod == 'WALLET'
@@ -474,11 +471,15 @@ function validNewTicketMutation(ticketId) {
           && beforeOrder.data.get('paymentMethod', 'DEMO') != 'CASH'
           && (
             pct == -1
-              ? amount == beforeOrder.data.totalAmount
+              ? (
+                matchesRefundPct(beforeOrder.data.totalAmount, 25, amount)
+                || matchesRefundPct(beforeOrder.data.totalAmount, 50, amount)
+                || matchesRefundPct(beforeOrder.data.totalAmount, 75, amount)
+                || matchesRefundPct(beforeOrder.data.totalAmount, 100, amount)
+              )
               : (
                 pct > 0
-                && amount >= expectedPctAmount - 1
-                && amount <= expectedPctAmount + 1
+                && matchesRefundPct(beforeOrder.data.totalAmount, pct, amount)
               )
           )
         );
@@ -580,8 +581,11 @@ function validNewTicketMutation(ticketId) {
         && request.resource.data.walletBalance is int
         && request.resource.data.walletBalance == 0;
 
-      allow update: if request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly([
+      function canUpdateUser() {
+        let changed = request.resource.data.diff(resource.data).affectedKeys();
+        let curPoints = resource.data.get('rewardPoints', 0);
+        return (
+          changed.hasOnly([
             'fullName',
             'phone',
             'email',
@@ -589,65 +593,64 @@ function validNewTicketMutation(ticketId) {
             'title',
             'updatedAt'
           ])
-        && signedIn()
-        && request.auth.uid == uid
-        && isActive()
-        && (
-          !request.resource.data.diff(resource.data).affectedKeys()
-           .hasAny(['email'])
-          || request.resource.data.email == request.auth.token.email
+          && signedIn()
+          && request.auth.uid == uid
+          && isActive()
+          && (
+            !changed.hasAny(['email'])
+            || request.resource.data.email == request.auth.token.email
+          )
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.status == resource.data.status
         )
-        && request.resource.data.role == resource.data.role
-        && request.resource.data.status == resource.data.status;
-
-      allow update: if request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly([
+        || (
+          changed.hasOnly([
             'walletBalance',
             'lastWalletTxId',
             'updatedAt'
           ])
-        && signedIn()
-        && request.auth.uid == uid
-        && isActive()
-        && request.resource.data.lastWalletTxId is string
-        && validWalletTopUp(request.resource.data.lastWalletTxId);
-
-      // Trừ 1000 điểm Ký Sự khi đặt tour (đơn phi-ví).
-      allow update: if request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['rewardPoints', 'updatedAt'])
-        && signedIn()
-        && request.auth.uid == uid
-        && isActive()
-        && resource.data.get('rewardPoints', 0) is int
-        && resource.data.get('rewardPoints', 0) >= 1000
-        && request.resource.data.rewardPoints ==
-          resource.data.get('rewardPoints', 0) - 1000;
-
-      // Trừ tiền Ví (và tùy chọn 1000 điểm Ký Sự) khi đặt tour bằng WALLET.
-      allow update: if request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly([
+          && signedIn()
+          && request.auth.uid == uid
+          && isActive()
+          && 'lastWalletTxId' in request.resource.data
+          && request.resource.data.lastWalletTxId is string
+          && validWalletTopUp(request.resource.data.lastWalletTxId)
+        )
+        // Trừ 1000 điểm Ký Sự khi đặt tour (đơn phi-ví).
+        || (
+          changed.hasOnly(['rewardPoints', 'updatedAt'])
+          && signedIn()
+          && request.auth.uid == uid
+          && isActive()
+          && curPoints is int
+          && curPoints >= 1000
+          && request.resource.data.rewardPoints == curPoints - 1000
+        )
+        // Trừ tiền Ví (và tùy chọn 1000 điểm Ký Sự) khi đặt tour bằng WALLET.
+        || (
+          changed.hasOnly([
             'walletBalance',
             'lastWalletTxId',
             'rewardPoints',
             'updatedAt'
           ])
-        && signedIn()
-        && isActive()
-        && request.resource.data.lastWalletTxId is string
-        && validWalletPaymentDebit(uid, request.resource.data.lastWalletTxId)
-        && (
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rewardPoints'])
-          || (
-            resource.data.get('rewardPoints', 0) is int
-            && resource.data.get('rewardPoints', 0) >= 1000
-            && request.resource.data.rewardPoints ==
-              resource.data.get('rewardPoints', 0) - 1000
+          && signedIn()
+          && isActive()
+          && 'lastWalletTxId' in request.resource.data
+          && request.resource.data.lastWalletTxId is string
+          && validWalletPaymentDebit(uid, request.resource.data.lastWalletTxId)
+          && (
+            !changed.hasAny(['rewardPoints'])
+            || (
+              curPoints is int
+              && curPoints >= 1000
+              && request.resource.data.rewardPoints == curPoints - 1000
+            )
           )
-        );
-
-      // Hoàn tiền Ví và/hoặc hoàn điểm Ký Sự khi hủy/từ chối đơn (khách hoặc admin).
-      allow update: if request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly([
+        )
+        // Hoàn tiền Ví và/hoặc hoàn điểm Ký Sự khi hủy/từ chối đơn (khách hoặc admin).
+        || (
+          changed.hasOnly([
             'walletBalance',
             'lastWalletTxId',
             'rewardPoints',
@@ -655,59 +658,62 @@ function validNewTicketMutation(ticketId) {
             'lastRefundOrderId',
             'updatedAt'
           ])
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasAny(['walletBalance', 'rewardPoints'])
-        && isActive()
-        && (
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['walletBalance'])
-          || (
-            request.resource.data.lastWalletTxId is string
-            && validWalletRefundCredit(uid, request.resource.data.lastWalletTxId)
+          && changed.hasAny(['walletBalance', 'rewardPoints'])
+          && isActive()
+          && (
+            !changed.hasAny(['walletBalance'])
+            || (
+              'lastWalletTxId' in request.resource.data
+              && request.resource.data.lastWalletTxId is string
+              && validWalletRefundCredit(uid, request.resource.data.lastWalletTxId)
+            )
+          )
+          && (
+            !changed.hasAny(['rewardPoints'])
+            || (
+              'lastRefundOrderId' in request.resource.data
+              && validPointsRefundCredit(uid, request.resource.data.lastRefundOrderId)
+            )
           )
         )
-        && (
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rewardPoints'])
-          || (
-            'lastRefundOrderId' in request.resource.data
-            && validPointsRefundCredit(uid, request.resource.data.lastRefundOrderId)
-          )
-        );
-
-      allow update: if request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly([
+        || (
+          changed.hasOnly([
             'role',
             'status',
             'updatedAt'
           ])
-        && isAdmin()
-        && request.resource.data.status in ['ACTIVE', 'BLOCKED']
-        && request.resource.data.role in ['ADMIN', 'TRAVELER']
-        && (
-          request.resource.data.role != 'ADMIN'
-          || request.resource.data.status == 'ACTIVE'
-        )
-        && (
-          !isPrimaryAdminUser(resource.data)
-          || (
-            request.resource.data.role == 'ADMIN'
-            && request.resource.data.status == 'ACTIVE'
+          && isAdmin()
+          && request.resource.data.status in ['ACTIVE', 'BLOCKED']
+          && request.resource.data.role in ['ADMIN', 'TRAVELER']
+          && (
+            request.resource.data.role != 'ADMIN'
+            || request.resource.data.status == 'ACTIVE'
+          )
+          && (
+            !isPrimaryAdminUser(resource.data)
+            || (
+              request.resource.data.role == 'ADMIN'
+              && request.resource.data.status == 'ACTIVE'
+            )
+          )
+          && (
+            request.auth.uid != uid
+            || request.resource.data.role == 'ADMIN'
           )
         )
-        && (
-          request.auth.uid != uid
-          || request.resource.data.role == 'ADMIN'
-        );
-
-      allow update: if request.resource.data.diff(resource.data)
-          .affectedKeys().hasOnly([
+        || (
+          changed.hasOnly([
             'rewardPoints',
             'memberTier',
             'updatedAt'
           ])
-        && isAdmin()
-        && request.resource.data.rewardPoints is int
-        && request.resource.data.rewardPoints >=
-          resource.data.get('rewardPoints', 0);
+          && isAdmin()
+          && request.resource.data.rewardPoints is int
+          && request.resource.data.rewardPoints >= curPoints
+        );
+      }
+
+      allow update: if canUpdateUser();
 
       allow delete: if false;
     }
@@ -920,7 +926,7 @@ function validNewTicketMutation(ticketId) {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'rating', 'comment', 'imageUrl', 'sceneryRating', 'serviceRating',
           'foodRating', 'safetyRating', 'tripType', 'status',
-          'moderationNote', 'revision', 'updatedAt'
+          'moderationNote', 'aiNote', 'revision', 'updatedAt'
         ]);
 
       allow update: if isAdmin()
@@ -1129,7 +1135,10 @@ function validCancelTransaction(orderId) {
             afterPayment.data.status == 'CANCELLED'
             && request.auth.uid == resource.data.userId
             && request.resource.data.get('refundAmount', -1) == 0
-            && expectedTravelerRefundPercent(resource) == 0
+            && (
+              expectedTravelerRefundPercent(resource) <= 0
+              || resource.data.totalAmount == 0
+            )
           )
         )
       )
@@ -1432,9 +1441,14 @@ match /orders/{orderId} {
             && getAfter(
               /databases/$(database)/documents/orders/$(resource.data.orderId)
             ).data.get('refundAmount', -1) == 0
-            && expectedTravelerRefundPercent(
-              get(/databases/$(database)/documents/orders/$(resource.data.orderId))
-            ) == 0
+            && (
+              expectedTravelerRefundPercent(
+                get(/databases/$(database)/documents/orders/$(resource.data.orderId))
+              ) <= 0
+              || get(
+                /databases/$(database)/documents/orders/$(resource.data.orderId)
+              ).data.totalAmount == 0
+            )
           )
         )
         && request.resource.data.diff(resource.data)

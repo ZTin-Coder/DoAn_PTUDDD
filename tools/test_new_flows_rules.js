@@ -74,10 +74,19 @@ async function main() {
         email: 'alice@example.com',
         fullName: 'Alice',
         phone: '0900000004',
+        avatarUrl: null,
         role: 'TRAVELER',
         status: 'ACTIVE',
-        walletBalance: 5000000,
+        userCode: '#VDK-004',
+        title: 'Hội viên Lữ Hành',
+        memberTier: 'ĐỒNG',
         rewardPoints: 2500,
+        walletBalance: 5000000,
+        subRole: 'TRAVELER',
+        isPrimaryAdmin: false,
+        lastWalletTxId: 'DEP001',
+        createdAt: tsFromMs(now - 10 * dayMs),
+        updatedAt: tsFromMs(now - dayMs),
       });
       await db.collection('destinations').doc('1').set({
         status: 'PUBLISHED',
@@ -164,6 +173,67 @@ async function main() {
         paymentMethod: 'BANK_QR',
         status: 'SUCCESS',
         amount: 1000000,
+      });
+      // Đơn PAID cũ có visitDate/bookingDate lưu dạng String (> 3 ngày) -> hoàn 75%
+      await db.collection('orders').doc('603').set({
+        legacyId: 603,
+        userId: 'alice',
+        destinationId: 1,
+        status: 'PAID',
+        paymentMode: 'DEMO',
+        paymentMethod: 'BANK_QR',
+        totalAmount: 1000000,
+        pointsUsed: 0,
+        visitDate: new Date(now + 4 * dayMs).toISOString(),
+        bookingDate: new Date(now + 4 * dayMs).toISOString(),
+        inventoryReleased: false,
+        items: [{
+          ticketId: '12',
+          destinationId: 1,
+          ticketName: 'Vé người lớn 500k',
+          quantity: 2,
+          unitPrice: 500000,
+          subTotal: 1000000,
+        }],
+      });
+      await db.collection('payments').doc('603').set({
+        orderId: 603,
+        userId: 'alice',
+        mode: 'DEMO',
+        paymentMethod: 'BANK_QR',
+        status: 'SUCCESS',
+        amount: 1000000,
+      });
+      // Đơn PAID có totalAmount == 0 (giảm 100%) -> hủy đặt payment.status = CANCELLED
+      await db.collection('orders').doc('604').set({
+        legacyId: 604,
+        userId: 'alice',
+        destinationId: 1,
+        status: 'PAID',
+        paymentMode: 'DEMO',
+        paymentMethod: 'BANK_QR',
+        totalAmount: 0,
+        discountAmount: 1000000,
+        pointsUsed: 0,
+        visitDate: tsFromMs(now + 4 * dayMs),
+        bookingDate: tsFromMs(now + 4 * dayMs),
+        inventoryReleased: false,
+        items: [{
+          ticketId: '12',
+          destinationId: 1,
+          ticketName: 'Vé người lớn 500k',
+          quantity: 2,
+          unitPrice: 500000,
+          subTotal: 1000000,
+        }],
+      });
+      await db.collection('payments').doc('604').set({
+        orderId: 604,
+        userId: 'alice',
+        mode: 'DEMO',
+        paymentMethod: 'BANK_QR',
+        status: 'SUCCESS',
+        amount: 0,
       });
     });
 
@@ -482,6 +552,119 @@ async function main() {
           inventoryReleased: true,
           cancelledAt: serverTs(),
           cancellationReason: 'Hủy trong 24h',
+          updatedAt: serverTs(),
+        });
+        tx.update(payRef, { status: 'CANCELLED', updatedAt: serverTs() });
+      }),
+    );
+    // Hủy đơn 603 (visitDate kiểu String): hoàn sai mốc 60% -> bị chặn, hoàn đúng 75% -> thành công
+    await assertFails(
+      alice.runTransaction(async tx => {
+        const orderRef = alice.collection('orders').doc('603');
+        const payRef = alice.collection('payments').doc('603');
+        const userRef = alice.collection('users').doc('alice');
+        const ticketRef = alice.collection('tickets').doc('12');
+        const order = (await tx.get(orderRef)).data();
+        const user = (await tx.get(userRef)).data();
+        const ticket = (await tx.get(ticketRef)).data();
+        tx.update(ticketRef, {
+          stockQuantity: ticket.stockQuantity + 2,
+          lastMutationOrderId: '603',
+          updatedAt: serverTs(),
+        });
+        tx.set(orderRef, {
+          ...order,
+          status: 'CANCELLED',
+          refundPercent: 60,
+          refundAmount: 600000,
+          inventoryReleased: true,
+          cancelledAt: serverTs(),
+          cancellationReason: 'Sai mốc hoàn',
+          updatedAt: serverTs(),
+        });
+        tx.update(payRef, { status: 'REFUNDED', updatedAt: serverTs() });
+        tx.set(alice.collection('walletTransactions').doc('REFUND603'), {
+          transactionCode: 'REFUND603',
+          userId: 'alice',
+          type: 'REFUND',
+          status: 'SUCCESS',
+          mode: 'DEMO',
+          paymentMethod: 'WALLET',
+          amount: 600000,
+          fee: 0,
+          orderId: 603,
+        });
+        tx.update(userRef, {
+          walletBalance: user.walletBalance + 600000,
+          lastWalletTxId: 'REFUND603',
+          updatedAt: serverTs(),
+        });
+      }),
+    );
+    await assertSucceeds(
+      alice.runTransaction(async tx => {
+        const orderRef = alice.collection('orders').doc('603');
+        const payRef = alice.collection('payments').doc('603');
+        const userRef = alice.collection('users').doc('alice');
+        const ticketRef = alice.collection('tickets').doc('12');
+        const order = (await tx.get(orderRef)).data();
+        const user = (await tx.get(userRef)).data();
+        const ticket = (await tx.get(ticketRef)).data();
+        tx.update(ticketRef, {
+          stockQuantity: ticket.stockQuantity + 2,
+          lastMutationOrderId: '603',
+          updatedAt: serverTs(),
+        });
+        tx.set(orderRef, {
+          ...order,
+          status: 'CANCELLED',
+          refundPercent: 75,
+          refundAmount: 750000,
+          inventoryReleased: true,
+          cancelledAt: serverTs(),
+          cancellationReason: 'Khách hủy đơn cũ',
+          updatedAt: serverTs(),
+        });
+        tx.update(payRef, { status: 'REFUNDED', updatedAt: serverTs() });
+        tx.set(alice.collection('walletTransactions').doc('REFUND603'), {
+          transactionCode: 'REFUND603',
+          userId: 'alice',
+          type: 'REFUND',
+          status: 'SUCCESS',
+          mode: 'DEMO',
+          paymentMethod: 'WALLET',
+          amount: 750000,
+          fee: 0,
+          orderId: 603,
+        });
+        tx.update(userRef, {
+          walletBalance: user.walletBalance + 750000,
+          lastWalletTxId: 'REFUND603',
+          updatedAt: serverTs(),
+        });
+      }),
+    );
+    // Hủy đơn 604 (totalAmount == 0) -> thành công với payment CANCELLED
+    await assertSucceeds(
+      alice.runTransaction(async tx => {
+        const orderRef = alice.collection('orders').doc('604');
+        const payRef = alice.collection('payments').doc('604');
+        const ticketRef = alice.collection('tickets').doc('12');
+        const order = (await tx.get(orderRef)).data();
+        const ticket = (await tx.get(ticketRef)).data();
+        tx.update(ticketRef, {
+          stockQuantity: ticket.stockQuantity + 2,
+          lastMutationOrderId: '604',
+          updatedAt: serverTs(),
+        });
+        tx.set(orderRef, {
+          ...order,
+          status: 'CANCELLED',
+          refundPercent: 75,
+          refundAmount: 0,
+          inventoryReleased: true,
+          cancelledAt: serverTs(),
+          cancellationReason: 'Hủy đơn 0đ',
           updatedAt: serverTs(),
         });
         tx.update(payRef, { status: 'CANCELLED', updatedAt: serverTs() });
