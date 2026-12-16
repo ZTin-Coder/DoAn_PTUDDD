@@ -164,18 +164,18 @@ class AuthService {
     );
   }
 
-  String _googleSignInErrorMessage(GoogleSignInException error) {
-    if (error.code == GoogleSignInExceptionCode.canceled) {
-      return 'Bạn đã hủy đăng nhập Google.';
+  Future<String> resetPasswordToRegisteredPhone({
+    required String confirmedPhone,
+    String? fallbackPhone,
+  }) {
+    final normalized = AuthRepository.normalizePhone(confirmedPhone);
+    if (normalized.isEmpty) {
+      throw ArgumentError('Vui lòng nhập số điện thoại đã đăng ký.');
     }
-    if (error.code == GoogleSignInExceptionCode.clientConfigurationError ||
-        error.code.name == 'providerConfigurationError') {
-      return 'Đăng nhập Google chưa được cấu hình đầy đủ. Hãy thêm SHA-1 của máy vào Firebase Console, bật nhà cung cấp Google trong Authentication và cập nhật lại android/app/google-services.json.';
-    }
-    final detail = (error.description ?? '').trim();
-    return detail.isNotEmpty
-        ? 'Đăng nhập Google thất bại: $detail'
-        : 'Đăng nhập Google thất bại (${error.code.name}).';
+    return _repository.resetPasswordToRegisteredPhone(
+      confirmedPhone: normalized,
+      fallbackPhone: fallbackPhone,
+    );
   }
 
   String messageForError(Object error) {

@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -154,6 +155,229 @@ class _SecuritySettingsViewState extends State<SecuritySettingsView> {
     } finally {
       if (mounted) setState(() => _isBusy = false);
     }
+  }
+
+  Future<void> _showForgotPasswordPhoneDialog() async {
+    final phoneController = TextEditingController();
+    final registeredPhone = _user?.phone?.trim() ?? '';
+    String? validationError;
+    String? serverError;
+    bool isResetting = false;
+    String? resetPasswordResult;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.surfaceContainerLowest,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          title: Text(
+            'Quên mật khẩu?',
+            style: GoogleFonts.beVietnamPro(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: AppColors.primary,
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Nhập đúng số điện thoại đã đăng ký tài khoản để xác nhận. Hệ thống sẽ tự động đặt lại mật khẩu mới chính là số điện thoại đăng ký của bạn.',
+                style: GoogleFonts.beVietnamPro(
+                  fontSize: 12,
+                  height: 1.45,
+                  color: AppColors.onSurfaceVariant,
+                ),
+              ),
+              if (registeredPhone.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Số điện thoại gợi ý: ${_maskPhone(registeredPhone)}',
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.secondary,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              TextField(
+                controller: phoneController,
+                enabled: !isResetting,
+                keyboardType: TextInputType.phone,
+                decoration: InputDecoration(
+                  labelText: 'Số điện thoại đăng ký',
+                  hintText: 'Ví dụ: 0988123410',
+                  prefixIcon: const Icon(Icons.phone_outlined),
+                  errorText: validationError,
+                  errorMaxLines: 2,
+                ),
+                onChanged: (_) {
+                  if (validationError != null || serverError != null) {
+                    setDialogState(() {
+                      validationError = null;
+                      serverError = null;
+                    });
+                  }
+                },
+              ),
+              if (serverError != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.errorContainer.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    serverError!,
+                    style: GoogleFonts.beVietnamPro(
+                      fontSize: 11.5,
+                      height: 1.4,
+                      color: AppColors.onErrorContainer,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed:
+                  isResetting ? null : () => Navigator.pop(dialogContext),
+              child: Text(
+                'Hủy',
+                style: GoogleFonts.beVietnamPro(color: AppColors.outline),
+              ),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: AppColors.onPrimary,
+              ),
+              onPressed: isResetting
+                  ? null
+                  : () async {
+                      final input = phoneController.text.trim();
+                      if (input.isEmpty) {
+                        setDialogState(
+                          () => validationError =
+                              'Vui lòng nhập số điện thoại đã đăng ký.',
+                        );
+                        return;
+                      }
+
+                      setDialogState(() {
+                        isResetting = true;
+                        validationError = null;
+                        serverError = null;
+                      });
+
+                      try {
+                        final newPassword =
+                            await _authService.resetPasswordToRegisteredPhone(
+                          confirmedPhone: input,
+                          fallbackPhone: registeredPhone,
+                        );
+                        resetPasswordResult = newPassword;
+                        if (dialogContext.mounted) {
+                          Navigator.pop(dialogContext);
+                        }
+                      } on FirebaseAuthException catch (error) {
+                        if (!dialogContext.mounted) return;
+                        setDialogState(() {
+                          isResetting = false;
+                          if (error.code == 'requires-recent-login') {
+                            serverError =
+                                'Số điện thoại đã khớp, nhưng Firebase Auth chặn đổi mật khẩu trực tiếp từ app vì phiên đăng nhập hiện tại đã cũ (requires-recent-login). Để đổi mật khẩu không phụ thuộc phiên đăng nhập, cần xử lý qua Cloud Function (Firebase Admin SDK) trên server.';
+                          } else {
+                            validationError =
+                                _authService.messageForError(error);
+                          }
+                        });
+                      } catch (error) {
+                        if (dialogContext.mounted) {
+                          setDialogState(() {
+                            isResetting = false;
+                            validationError =
+                                _authService.messageForError(error);
+                          });
+                        }
+                      }
+                    },
+              child: isResetting
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Xác nhận'),
+            ),
+          ],
+        ),
+      ),
+    );
+    phoneController.dispose();
+
+    if (!mounted) return;
+    if (resetPasswordResult != null) {
+      _oldPasswordController.clear();
+      _newPasswordController.clear();
+      _confirmPasswordController.clear();
+      await _showPasswordResetSuccessDialog(resetPasswordResult!);
+    }
+  }
+
+  Future<void> _showPasswordResetSuccessDialog(String newPassword) {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppColors.surfaceContainerLowest,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Row(
+          children: [
+            const Icon(
+              Icons.check_circle_rounded,
+              color: AppColors.secondary,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Đặt lại mật khẩu thành công',
+                style: GoogleFonts.beVietnamPro(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primary,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Mật khẩu mới của tài khoản đã được tự động đặt lại thành số điện thoại đăng ký: $newPassword.\n\n'
+          'Bạn có thể dùng mật khẩu này để đăng nhập hoặc đổi lại mật khẩu mới ở phía trên.',
+          style: GoogleFonts.beVietnamPro(
+            fontSize: 13,
+            height: 1.45,
+            color: AppColors.onSurfaceVariant,
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Đã hiểu'),
+          ),
+        ],
+      ),
+    );
   }
 
   String? get _demoMfaPreferencesKey {
@@ -806,6 +1030,38 @@ class _SecuritySettingsViewState extends State<SecuritySettingsView> {
             FilledButton(
               onPressed: _isBusy ? null : _changePassword,
               child: Text(_isBusy ? 'Đang cập nhật...' : 'Cập nhật mật khẩu'),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  'Du khách quên mật khẩu? ',
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 12,
+                    color: AppColors.onSurfaceVariant,
+                  ),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 2,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: _isBusy ? null : _showForgotPasswordPhoneDialog,
+                  child: Text(
+                    'Quên mật khẩu',
+                    style: GoogleFonts.beVietnamPro(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
