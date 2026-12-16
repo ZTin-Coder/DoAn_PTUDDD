@@ -66,16 +66,53 @@ class _AddDestinationViewState extends State<AddDestinationView> {
     'Di tích lịch sử & Ẩm thực',
   ];
 
-  static const List<String> _provinceChoices = [
-    'Quảng Ninh',
-    'Ninh Bình',
-    'Lào Cai',
-    'Quảng Nam',
-    'Đà Nẵng',
-    'Thừa Thiên Huế',
-    'Kiên Giang',
-    'Lâm Đồng',
-    'Yên Bái',
+  static const Map<String, List<String>> _provinceChoicesByRegion = {
+    'Miền Bắc': [
+      'Hà Nội',
+      'Hải Phòng',
+      'Quảng Ninh',
+      'Bắc Ninh',
+      'Cao Bằng',
+      'Điện Biên',
+      'Lai Châu',
+      'Lạng Sơn',
+      'Sơn La',
+      'Tuyên Quang',
+      'Lào Cai',
+      'Thái Nguyên',
+      'Phú Thọ',
+      'Hưng Yên',
+      'Ninh Bình',
+    ],
+    'Miền Trung': [
+      'Huế',
+      'Đà Nẵng',
+      'Thanh Hóa',
+      'Nghệ An',
+      'Hà Tĩnh',
+      'Quảng Trị',
+      'Quảng Ngãi',
+      'Gia Lai',
+      'Khánh Hòa',
+      'Lâm Đồng',
+      'Đắk Lắk',
+    ],
+    'Miền Nam': [
+      'Hồ Chí Minh',
+      'Cần Thơ',
+      'Đồng Nai',
+      'Tây Ninh',
+      'Đồng Tháp',
+      'Vĩnh Long',
+      'An Giang',
+      'Cà Mau',
+    ],
+  };
+
+  static const List<String> _regionChoices = [
+    'Miền Bắc',
+    'Miền Trung',
+    'Miền Nam',
   ];
 
   static const List<String> _durationChoices = [
@@ -129,21 +166,6 @@ class _AddDestinationViewState extends State<AddDestinationView> {
     _idealMonthsController.dispose();
     _idealSeasonLabelController.dispose();
     super.dispose();
-  }
-
-  void _syncRegionByProvince(String province) {
-    if (province == 'Quảng Ninh' ||
-        province == 'Ninh Bình' ||
-        province == 'Lào Cai' ||
-        province == 'Yên Bái') {
-      _selectedRegion = 'Miền Bắc';
-    } else if (province == 'Quảng Nam' ||
-        province == 'Đà Nẵng' ||
-        province == 'Thừa Thiên Huế') {
-      _selectedRegion = 'Miền Trung';
-    } else {
-      _selectedRegion = 'Miền Nam';
-    }
   }
 
   Future<void> _pickCoverImage() async {
@@ -473,10 +495,11 @@ class _AddDestinationViewState extends State<AddDestinationView> {
             children: [
               Expanded(
                 child: DropdownButtonFormField<String>(
+                  key: ValueKey(_selectedRegion),
                   initialValue: _selectedProvince,
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Tỉnh / Thành'),
-                  items: _provinceChoices
+                  items: _provinceChoicesByRegion[_selectedRegion]!
                       .map(
                         (p) => DropdownMenuItem(
                           value: p,
@@ -490,35 +513,38 @@ class _AddDestinationViewState extends State<AddDestinationView> {
                       .toList(),
                   onChanged: (val) {
                     if (val != null) {
-                      setState(() {
-                        _selectedProvince = val;
-                        _syncRegionByProvince(val);
-                      });
+                      setState(() => _selectedProvince = val);
                     }
                   },
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 15,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Text(
-                    'Vùng: $_selectedRegion',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.secondary,
-                    ),
-                  ),
+                child: DropdownButtonFormField<String>(
+                  initialValue: _selectedRegion,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Vùng miền'),
+                  items: _regionChoices
+                      .map(
+                        (region) => DropdownMenuItem(
+                          value: region,
+                          child: Text(
+                            region,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (value) {
+                    if (value != null) {
+                      setState(() {
+                        _selectedRegion = value;
+                        _selectedProvince =
+                            _provinceChoicesByRegion[value]!.first;
+                      });
+                    }
+                  },
                 ),
               ),
             ],
