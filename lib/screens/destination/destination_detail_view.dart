@@ -15,6 +15,7 @@ import 'package:viet_du_ky/utils/app_formatters.dart';
 import 'package:viet_du_ky/utils/app_routes.dart';
 import 'package:viet_du_ky/widgets/common/app_network_image.dart';
 import 'package:viet_du_ky/widgets/common/destination_weather_widgets.dart';
+import 'package:viet_du_ky/widgets/common/user_avatar.dart';
 
 class DestinationDetailView extends StatefulWidget {
   final int? destinationId;
@@ -879,26 +880,30 @@ class _DestinationDetailViewState extends State<DestinationDetailView> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Row(
-                          children: [
-                            AppNetworkImage(
-                              imageUrl:
-                                  r.userAvatar ?? AppConstants.defaultAvatarUrl,
-                              width: 28,
-                              height: 28,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              r.userFullName ?? 'Lữ khách Việt Du Ký',
-                              style: GoogleFonts.beVietnamPro(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.onSurface,
+                        Expanded(
+                          child: Row(
+                            children: [
+                              UserAvatar(
+                                imageUrl: r.userAvatar,
+                                size: 28,
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  r.userFullName ?? 'Lữ khách Việt Du Ký',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.beVietnamPro(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.onSurface,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         Row(
                           children: List.generate(
                             r.rating,

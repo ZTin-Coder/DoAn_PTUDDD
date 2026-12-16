@@ -29,6 +29,10 @@ class AuthRepository {
     if (refreshedUser == null) return null;
 
     var profile = await getProfile(refreshedUser.uid);
+    if (profile != null && !profile.isActive) {
+      await _auth.signOut();
+      return null;
+    }
     final email = refreshedUser.email;
     if (profile != null &&
         refreshedUser.emailVerified &&
@@ -154,6 +158,7 @@ class AuthRepository {
   Future<bool> updateProfile({
     required String uid,
     required String fullName,
+    String? title,
     required String phone,
     required String email,
   }) async {
@@ -169,9 +174,11 @@ class AuthRepository {
       await user.verifyBeforeUpdateEmail(normalizedEmail);
     }
 
+    final normalizedTitle = title?.trim() ?? '';
     await _firestore.collection('users').doc(uid).update({
       'fullName': fullName,
       'phone': phone,
+      if (normalizedTitle.isNotEmpty) 'title': normalizedTitle,
       'updatedAt': FieldValue.serverTimestamp(),
     });
     await user.updateDisplayName(fullName);
@@ -298,7 +305,9 @@ class AuthRepository {
           'fullName': user.displayName ?? 'Lữ khách',
           'email': user.email ?? '',
           'phone': user.phoneNumber ?? '',
-          'avatarUrl': user.photoURL,
+          'avatarUrl': (user.photoURL?.trim().isNotEmpty ?? false)
+              ? user.photoURL!.trim()
+              : null,
           'role': 'TRAVELER',
           'status': 'ACTIVE',
           'userCode':

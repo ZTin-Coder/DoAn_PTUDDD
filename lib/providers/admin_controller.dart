@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:viet_du_ky/data/repositories/admin_repository.dart';
 import 'package:viet_du_ky/data/repositories/destination_repository.dart';
@@ -9,10 +11,15 @@ import 'package:viet_du_ky/models/order_model.dart';
 import 'package:viet_du_ky/models/review_model.dart';
 import 'package:viet_du_ky/models/user_model.dart';
 import 'package:viet_du_ky/models/voucher_model.dart';
+import 'package:viet_du_ky/services/dashboard_stats.dart';
+import 'package:viet_du_ky/services/activity_log_builder.dart';
+import 'package:viet_du_ky/services/tour_capacity_guard.dart';
+import 'package:intl/intl.dart';
 import 'package:viet_du_ky/models/order_detail_model.dart';
 import 'package:viet_du_ky/models/payment_model.dart';
 import 'package:viet_du_ky/models/province_model.dart';
 import 'package:viet_du_ky/models/category_model.dart';
+import 'package:viet_du_ky/models/ticket_model.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/providers/home_controller.dart';
 import 'package:viet_du_ky/providers/auth_controller.dart';
@@ -21,8 +28,9 @@ class AdminController extends ChangeNotifier {
   static final AdminController instance = AdminController._internal();
   AdminController._internal();
 
-  Map<String, dynamic> _dashboardStats = {};
-  String _dashboardTimeFilter = 'Tháng 11';
+  List<OrderModel> _dashboardOrders = [];
+  DashboardPeriod _dashboardPeriod = DashboardPeriod.month;
+  StreamSubscription<List<OrderModel>>? _ordersWatchSubscription;
 
   // UI12 Tour Management State
   List<DestinationModel> _allTours = [];
@@ -44,7 +52,7 @@ class AdminController extends ChangeNotifier {
   List<CategoryModel> _categories = [];
   List<Map<String, dynamic>> _activityLogs = [];
   bool _twoFactorMandatory = true;
-  String _lastBackupInfo = 'Hôm nay, 02:00 AM (2.4 GB)';
+  String _lastBackupInfo = 'Chưa xuất bản sao nào';
 
   bool _isLoading = false;
   final DestinationRepository _destinationRepository = DestinationRepository();
@@ -52,8 +60,16 @@ class AdminController extends ChangeNotifier {
   final VoucherRepository _voucherRepository = VoucherRepository();
   final BookingRepository _bookingRepository = BookingRepository();
 
-  Map<String, dynamic> get dashboardStats => _dashboardStats;
-  String get dashboardTimeFilter => _dashboardTimeFilter;
+  /// Số liệu Dashboard tính từ dữ liệu thật theo kỳ đang chọn.
+  DashboardStats get dashboard => DashboardCalculator.compute(
+        orders: _dashboardOrders,
+        reviews: _moderationReviews,
+        period: _dashboardPeriod,
+        now: DateTime.now(),
+      );
+  DashboardPeriod get dashboardPeriod => _dashboardPeriod;
+  List<OrderModel> get recentOrders =>
+      _dashboardOrders.take(5).toList(growable: false);
   List<DestinationModel> get allTours => _allTours;
   String get tourSearchQuery => _tourSearchQuery;
   String get tourRegionFilter => _tourRegionFilter;
@@ -87,22 +103,49 @@ class AdminController extends ChangeNotifier {
         _lastBackupInfo = savedBackup;
       }
 
-      _dashboardStats = await _adminRepository.getDashboardStats();
+      _dashboardOrders = await _adminRepository.getAllOrdersForStats();
+      await _startWatchingDashboardOrders();
       await loadManagedTours();
       await loadManagedOrders();
       _users = await _adminRepository.getAllUsers();
       _moderationReviews = await _adminRepository.getReviewsForModeration();
-      _vouchers = await _voucherRepository.getAllVouchers();
+      await loadVouchers();
       await loadMetadata();
-      _activityLogs = [];
+      _activityLogs = ActivityLogBuilder.build(
+        orders: _dashboardOrders,
+        reviews: _moderationReviews,
+      );
     } finally {
       _isLoading = false;
       notifyListeners();
     }
   }
 
-  void setDashboardTimeFilter(String filter) {
-    _dashboardTimeFilter = filter;
+  Future<void> _startWatchingDashboardOrders() async {
+    await _ordersWatchSubscription?.cancel();
+    _ordersWatchSubscription =
+        _adminRepository.watchAllOrdersForStats().listen(
+      (orders) {
+        _dashboardOrders = orders;
+        _activityLogs = ActivityLogBuilder.build(
+          orders: _dashboardOrders,
+          reviews: _moderationReviews,
+        );
+        notifyListeners();
+      },
+      onError: (Object error) {
+        debugPrint('Không thể theo dõi đơn hàng realtime: $error');
+      },
+    );
+  }
+
+  Future<void> cancelRealtime() async {
+    await _ordersWatchSubscription?.cancel();
+    _ordersWatchSubscription = null;
+  }
+
+  void setDashboardPeriod(DashboardPeriod period) {
+    _dashboardPeriod = period;
     notifyListeners();
   }
 
@@ -179,6 +222,7 @@ class AdminController extends ChangeNotifier {
     required String newName,
     required double newPrice,
     required int newMaxCapacity,
+    int? newBookedCount,
     required String newGuideName,
   }) async {
     await _destinationRepository.updateDestination(
@@ -186,6 +230,7 @@ class AdminController extends ChangeNotifier {
         name: newName,
         basePrice: newPrice,
         maxCapacity: newMaxCapacity,
+        bookedCount: newBookedCount ?? tour.bookedCount,
         guideName: newGuideName,
         updatedAt: DateTime.now().toIso8601String(),
       ),
@@ -195,13 +240,39 @@ class AdminController extends ChangeNotifier {
     await HomeController.instance.loadHomeData();
   }
 
+  Future<List<TicketModel>> loadTicketsForDestination(int destinationId) =>
+      _destinationRepository.getTicketsForDestination(destinationId);
+
+  Future<({int adultBooked, int childBooked})> loadActiveBookedCounts(
+    int destinationId,
+  ) =>
+      _adminRepository.getActiveBookedCounts(destinationId);
+
   Future<void> updateTicketPriceStock({
     required int destinationId,
     required double adultPrice,
     required double childPrice,
     required int adultStock,
     required int childStock,
+    bool treatInputsAsTotalCapacity = false,
   }) async {
+    var effectiveAdultStock = adultStock;
+    var effectiveChildStock = childStock;
+    if (treatInputsAsTotalCapacity) {
+      final booked =
+          await _adminRepository.getActiveBookedCounts(destinationId);
+      effectiveAdultStock = TourCapacityGuard.resolveRemainingStock(
+        newTotalCapacity: adultStock,
+        activeBookedCount: booked.adultBooked,
+        label: 'Tổng suất Người lớn',
+      );
+      effectiveChildStock = TourCapacityGuard.resolveRemainingStock(
+        newTotalCapacity: childStock,
+        activeBookedCount: booked.childBooked,
+        label: 'Tổng suất Trẻ em',
+      );
+    }
+
     final tickets =
         await _destinationRepository.getTicketsForDestination(destinationId);
     for (final ticket in tickets) {
@@ -210,14 +281,14 @@ class AdminController extends ChangeNotifier {
         await _destinationRepository.updateTicket(
           ticket.copyWith(
             price: adultPrice,
-            stockQuantity: adultStock,
+            stockQuantity: effectiveAdultStock,
           ),
         );
       } else if (type == 'CHILD') {
         await _destinationRepository.updateTicket(
           ticket.copyWith(
             price: childPrice,
-            stockQuantity: childStock,
+            stockQuantity: effectiveChildStock,
           ),
         );
       }
@@ -341,11 +412,7 @@ class AdminController extends ChangeNotifier {
   }
 
   Future<void> markOrderCompleted(int orderId) async {
-    await _adminRepository.updateOrderStatus(
-      orderId: orderId,
-      status: 'COMPLETED',
-      subStatus: 'CHECKED_IN',
-    );
+    await _adminRepository.completeOrder(orderId);
     await loadAdminData();
   }
 
@@ -357,10 +424,33 @@ class AdminController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<String> triggerLocalBackup() async {
-    throw UnsupportedError(
-      'Backup Firestore chưa được triển khai; không tạo backup SQLite giả.',
-    );
+  /// Tóm tắt dữ liệu hiện có dưới dạng JSON. Bản sao lưu đầy đủ chạy bằng
+  /// `tools/backup_firestore.js` (cần quyền Admin SDK, không chạy trong app).
+  String buildBackupSummaryJson() {
+    const encoder = JsonEncoder.withIndent('  ');
+    return encoder.convert({
+      'generatedAt': DateTime.now().toIso8601String(),
+      'project': 'vietdukyproject',
+      'counts': {
+        'users': _users.length,
+        'destinations': _allTours.length,
+        'orders': _dashboardOrders.length,
+        'reviews': _moderationReviews.length,
+        'vouchers': _vouchers.length,
+        'provinces': _provinces.length,
+        'categories': _categories.length,
+      },
+      'note': 'Tóm tắt số lượng bản ghi, không chứa dữ liệu cá nhân.',
+    });
+  }
+
+  Future<void> markBackupSummaryExported() async {
+    final now = DateTime.now();
+    final stamp = '${DateFormat('HH:mm dd/MM/yyyy').format(now)} (JSON tóm tắt)';
+    _lastBackupInfo = stamp;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(AppConstants.prefLastBackupTime, stamp);
+    notifyListeners();
   }
 
   Future<void> updateUserRoleStatus({
@@ -407,18 +497,28 @@ class AdminController extends ChangeNotifier {
     _moderationReviews = await _adminRepository.getReviewsForModeration();
     await loadManagedTours();
     await HomeController.instance.loadHomeData();
-    _activityLogs = [];
+    _activityLogs = ActivityLogBuilder.build(
+      orders: _dashboardOrders,
+      reviews: _moderationReviews,
+    );
     notifyListeners();
   }
 
   Future<void> loadVouchers() async {
+    try {
+      await _voucherRepository.deactivateExpiredVouchers();
+    } catch (error) {
+      debugPrint('Không thể tự tắt voucher hết hạn: $error');
+    }
     _vouchers = await _voucherRepository.getAllVouchers();
     notifyListeners();
   }
 
   Future<void> loadMetadata() async {
-    _provinces = await _destinationRepository.getProvinces();
-    _categories = await _destinationRepository.getCategories();
+    _provinces =
+        await _destinationRepository.getProvinces(includeInactive: true);
+    _categories =
+        await _destinationRepository.getCategories(includeInactive: true);
     notifyListeners();
   }
 
@@ -434,6 +534,16 @@ class AdminController extends ChangeNotifier {
     await loadMetadata();
   }
 
+  Future<void> toggleProvinceStatus(ProvinceModel province) async {
+    final id = province.provinceId;
+    if (id == null) return;
+    final nextStatus =
+        province.status.toUpperCase() == 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+    await _destinationRepository.setProvinceStatus(id, nextStatus);
+    await loadMetadata();
+    await HomeController.instance.loadHomeData();
+  }
+
   Future<void> saveCategory(
     CategoryModel category, {
     required bool isCreate,
@@ -446,15 +556,58 @@ class AdminController extends ChangeNotifier {
     await loadMetadata();
   }
 
-  Future<void> saveVoucher(
+  Future<void> toggleCategoryStatus(CategoryModel category) async {
+    final id = category.categoryId;
+    if (id == null) return;
+    final nextStatus =
+        category.status.toUpperCase() == 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+    await _destinationRepository.setCategoryStatus(id, nextStatus);
+    await loadMetadata();
+    await HomeController.instance.loadHomeData();
+  }
+
+  /// Lưu voucher và tự gửi thông báo ưu đãi nếu là voucher ACTIVE mới tạo
+  /// hoặc vừa chuyển từ INACTIVE -> ACTIVE (còn hạn sử dụng).
+  /// Trả về số lượng traveler đã được gửi thông báo.
+  Future<int> saveVoucher(
     VoucherModel voucher, {
     required bool isCreate,
   }) async {
+    final normalizedCode = voucher.code.trim().toUpperCase();
+    final wasActive = !isCreate &&
+        _vouchers.any(
+          (v) => v.code.toUpperCase() == normalizedCode && v.isActive,
+        );
+    final effectiveVoucher = voucher.isExpired()
+        ? voucher.copyWith(code: normalizedCode, status: 'INACTIVE')
+        : voucher.copyWith(code: normalizedCode);
+
     if (isCreate) {
-      await _voucherRepository.createVoucher(voucher);
+      await _voucherRepository.createVoucher(effectiveVoucher);
     } else {
-      await _voucherRepository.updateVoucher(voucher);
+      await _voucherRepository.updateVoucher(effectiveVoucher);
     }
+
+    var notifiedCount = 0;
+    final shouldBroadcast = effectiveVoucher.isActive &&
+        !effectiveVoucher.isExpired() &&
+        (isCreate || !wasActive);
+    if (shouldBroadcast) {
+      try {
+        notifiedCount = await _adminRepository.broadcastVoucherNotification(
+          effectiveVoucher,
+        );
+      } catch (error) {
+        debugPrint('Không thể gửi thông báo voucher: $error');
+      }
+    }
+
+    await loadVouchers();
+    return notifiedCount;
+  }
+
+  Future<void> deleteVoucher(String code) async {
+    await _voucherRepository.deleteVoucher(code);
     await loadVouchers();
   }
 }

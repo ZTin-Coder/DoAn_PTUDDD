@@ -9,6 +9,8 @@ import 'package:viet_du_ky/models/order_detail_model.dart';
 import 'package:viet_du_ky/models/payment_model.dart';
 import 'package:viet_du_ky/models/review_model.dart';
 import 'package:viet_du_ky/models/ticket_model.dart';
+import 'package:viet_du_ky/services/booking_pricing.dart';
+import 'package:viet_du_ky/services/booking_schedule.dart';
 import 'package:viet_du_ky/services/booking_service.dart';
 import 'package:viet_du_ky/providers/auth_controller.dart';
 
@@ -19,12 +21,13 @@ class BookingController extends ChangeNotifier {
   DestinationModel? _bookingDestination;
   List<TicketModel> _destinationTickets = [];
 
-  String _departureDate = '15/11/2026';
-  String _returnDate = '17/11/2026';
-  String _pickupPoint = '08:00 Sáng • Đón tại Nhà Hát Lớn Hà Nội';
+  String _departureDate = BookingSchedule.format(BookingSchedule.defaultDeparture());
+  String _returnDate = BookingSchedule.format(BookingSchedule.defaultDeparture());
+  List<String> _pickupOptions = BookingSchedule.pickupOptions();
+  String _pickupPoint = BookingSchedule.pickupOptions().first;
   int _adultCount = 2;
   int _childCount = 1;
-  String _cabinClass = 'Deluxe Ocean View';
+  String _cabinClass = BookingPricing.cabinStandard;
   String _contactName = 'Lê Nguyễn Hà Phương';
   String _contactPhone = '0988 123 410';
   String _contactEmail = 'phuong.traveler@vietduky.vn';
@@ -44,6 +47,35 @@ class BookingController extends ChangeNotifier {
   String get departureDate => _departureDate;
   String get returnDate => _returnDate;
   String get pickupPoint => _pickupPoint;
+  List<String> get pickupOptions => _pickupOptions;
+
+  int _ticketStockFor(String type) {
+    for (final ticket in _destinationTickets) {
+      final tType = ticket.ticketType?.toUpperCase();
+      final name = ticket.ticketName.toLowerCase();
+      final matches = tType == type ||
+          (type == 'ADULT' &&
+              (name.contains('người lớn') || name.contains('adult'))) ||
+          (type == 'CHILD' &&
+              (name.contains('trẻ em') || name.contains('child')));
+      if (matches) return ticket.stockQuantity;
+    }
+    return 0;
+  }
+
+  int get totalRemainingSeats => _bookingDestination?.remainingSeats ?? 0;
+  int get adultRemainingStock =>
+      _destinationTickets.isEmpty ? totalRemainingSeats : _ticketStockFor('ADULT');
+  int get childRemainingStock =>
+      _destinationTickets.isEmpty ? totalRemainingSeats : _ticketStockFor('CHILD');
+
+  bool get canIncrementAdult =>
+      _adultCount < adultRemainingStock &&
+      (_adultCount + _childCount) < totalRemainingSeats;
+
+  bool get canIncrementChild =>
+      _childCount < childRemainingStock &&
+      (_adultCount + _childCount) < totalRemainingSeats;
   int get adultCount => _adultCount;
   int get childCount => _childCount;
   String get cabinClass => _cabinClass;
@@ -84,16 +116,42 @@ class BookingController extends ChangeNotifier {
     final user = AuthController.instance.currentUser;
     if (user != null) {
       _contactName = user.fullName;
-      _contactPhone = user.phone ?? '0988 123 410';
+      _contactPhone = user.phone ?? '';
       _contactEmail = user.email;
     }
 
-    _adultCount = 2;
-    _childCount = 1;
-    _cabinClass = 'Deluxe Ocean View';
-    _pickupPoint = '08:00 Sáng • Đón tại Nhà Hát Lớn Hà Nội';
+    final maxTotal = totalRemainingSeats;
+    final maxAdult = adultRemainingStock;
+    final maxChild = childRemainingStock;
+    if (maxTotal <= 0 || maxAdult <= 0) {
+      _adultCount = 1;
+      _childCount = 0;
+    } else {
+      _adultCount = maxAdult >= 2 && maxTotal >= 2 ? 2 : 1;
+      final remainingForChild = maxTotal - _adultCount;
+      _childCount = (maxChild >= 1 && remainingForChild >= 1) ? 1 : 0;
+    }
+    _cabinClass = BookingPricing.cabinStandard;
+    _applyDefaultSchedule(_bookingDestination ?? destination);
     _specialRequest = '';
     notifyListeners();
+  }
+
+  /// Ngày đi mặc định = hôm nay + 3 ngày, ngày về theo thời lượng tour,
+  /// điểm đón sinh theo địa danh.
+  void _applyDefaultSchedule(DestinationModel destination) {
+    final departure = BookingSchedule.defaultDeparture();
+    final days = BookingSchedule.daysFromDuration(destination.duration);
+    _departureDate = BookingSchedule.format(departure);
+    _returnDate = BookingSchedule.format(
+      BookingSchedule.returnDate(departure, days),
+    );
+    _pickupOptions = BookingSchedule.pickupOptions(
+      provinceName: destination.provinceName,
+      address: destination.address,
+      destinationName: destination.name,
+    );
+    _pickupPoint = _pickupOptions.first;
   }
 
   void setDepartureDates(String start, String end) {
@@ -108,19 +166,21 @@ class BookingController extends ChangeNotifier {
   }
 
   void updateAdultCount(int delta) {
-    final maxSeats = _bookingDestination?.remainingSeats ?? 20;
+    final maxSeats = totalRemainingSeats;
+    final maxAdult = adultRemainingStock;
     final next = _adultCount + delta;
     if (next < 1) return;
-    if (next + _childCount > maxSeats) return;
+    if (next > maxAdult || next + _childCount > maxSeats) return;
     _adultCount = next;
     notifyListeners();
   }
 
   void updateChildCount(int delta) {
-    final maxSeats = _bookingDestination?.remainingSeats ?? 20;
+    final maxSeats = totalRemainingSeats;
+    final maxChild = childRemainingStock;
     final next = _childCount + delta;
     if (next < 0) return;
-    if (_adultCount + next > maxSeats) return;
+    if (next > maxChild || _adultCount + next > maxSeats) return;
     _childCount = next;
     notifyListeners();
   }
@@ -156,8 +216,7 @@ class BookingController extends ChangeNotifier {
     if (dest == null) {
       throw StateError('Không có địa danh để tính giá.');
     }
-    final userPoints =
-        AuthController.instance.currentUser?.rewardPoints ?? 1250;
+    final userPoints = AuthController.instance.currentUser?.rewardPoints ?? 0;
 
     return BookingService.instance.calculatePrice(
       destination: dest,
@@ -250,7 +309,10 @@ class BookingController extends ChangeNotifier {
       throw StateError('Vui lòng đăng nhập để hủy đơn.');
     }
     await _bookingRepository.cancelDemoOrder(uid: uid, orderId: orderId);
-    await loadMyOrders();
+    await Future.wait([
+      loadMyOrders(),
+      AuthController.instance.refreshCurrentUser(),
+    ]);
   }
 
   Future<OrderModel?> loadOrder(int orderId) {

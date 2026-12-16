@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:viet_du_ky/providers/admin_controller.dart';
 import 'package:viet_du_ky/models/order_model.dart';
+import 'package:viet_du_ky/models/payment_model.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
@@ -67,7 +68,7 @@ class _BookingManagementViewState extends State<BookingManagementView> {
   void _showRejectOrderDialog(AdminController adminCtrl, OrderModel order) {
     final noteCtrl = TextEditingController(
       text:
-          'Tạm hết suất khởi hành khung giờ này, hoàn 100% cọc về ví Du Ký Pay.',
+          'Tạm hết suất khởi hành khung giờ này, đơn được hoàn 100% tiền đã thanh toán.',
     );
     showDialog<void>(
       context: context,
@@ -106,21 +107,36 @@ class _BookingManagementViewState extends State<BookingManagementView> {
               ),
             ),
             onPressed: () async {
-              if (order.orderId != null) {
-                await adminCtrl.rejectOrCancelOrder(
-                  order.orderId!,
-                  note: noteCtrl.text.trim(),
+              final messenger = ScaffoldMessenger.of(context);
+              final nav = Navigator.of(ctx);
+              try {
+                if (order.orderId != null) {
+                  await adminCtrl.rejectOrCancelOrder(
+                    order.orderId!,
+                    note: noteCtrl.text.trim(),
+                  );
+                }
+              } catch (error) {
+                messenger.showSnackBar(
+                  SnackBar(
+                    behavior: SnackBarBehavior.floating,
+                    backgroundColor: AppColors.error,
+                    content: Text(
+                      'Không thể hủy đơn: $error',
+                      style: GoogleFonts.beVietnamPro(fontSize: 12),
+                    ),
+                  ),
                 );
+                return;
               }
 
-              if (!mounted) return;
-              Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
+              nav.pop();
+              messenger.showSnackBar(
                 SnackBar(
                   behavior: SnackBarBehavior.floating,
                   backgroundColor: AppColors.error,
                   content: Text(
-                    'Đã hủy đơn ${order.orderCode} và hoàn trả suất trống.',
+                    'Đã hủy đơn ${order.orderCode}, hoàn tiền và trả lại suất trống.',
                     style: GoogleFonts.beVietnamPro(fontSize: 12),
                   ),
                 ),
@@ -159,6 +175,10 @@ class _BookingManagementViewState extends State<BookingManagementView> {
               children: [
                 Text('Ngày tham quan: ${order.bookingDate}'),
                 Text('Voucher: ${order.voucherCode ?? 'Không'}'),
+                if (order.cabinSurcharge > 0)
+                  Text(
+                    'Phụ thu hạng cabin: ${AppFormatters.formatCurrency(order.cabinSurcharge)}',
+                  ),
                 Text(
                   'Thuế: ${AppFormatters.formatCurrency(order.taxAmount)}',
                 ),
@@ -211,12 +231,13 @@ class _BookingManagementViewState extends State<BookingManagementView> {
   @override
   Widget build(BuildContext context) {
     final adminCtrl = AdminController.instance;
-    final orders = adminCtrl.adminOrders;
+    final orders = OrderModel.sortByStatusPriority(adminCtrl.adminOrders);
     final selectedCount = adminCtrl.selectedOrderIds.length;
 
     return Scaffold(
       backgroundColor: AppColors.surface,
       body: Stack(
+        fit: StackFit.expand,
         children: [
           RefreshIndicator(
             color: AppColors.primary,
@@ -633,156 +654,164 @@ class _BookingManagementViewState extends State<BookingManagementView> {
             icon: const Icon(Icons.receipt_long_outlined),
             label: const Text('Chi tiết đơn'),
           ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Thanh toán (${order.paymentMethod ?? 'CASH'}) '
-                    '${order.paymentStatus ?? 'CHƯA XÁC ĐỊNH'}',
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 10,
-                      color: AppColors.outline,
-                    ),
-                  ),
-                  Text(
-                    AppFormatters.formatCurrency(order.totalAmount),
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primary,
-                    ),
-                  ),
-                ],
-              ),
-              if (isCancelRequested)
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.tertiaryContainer,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
-                  onPressed: () async {
-                    await adminCtrl.approveDepositReserve(orderId);
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        behavior: SnackBarBehavior.floating,
-                        backgroundColor: AppColors.secondary,
-                        content: Text(
-                          'Đã duyệt phiếu bảo lưu cọc 90 ngày cho đơn ${order.orderCode}!',
-                          style: GoogleFonts.beVietnamPro(fontSize: 12),
-                        ),
-                      ),
-                    );
-                  },
-                  child: Text(
-                    'Duyệt bảo lưu cọc',
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                )
-              else if (order.status == 'PENDING')
-                Row(
-                  children: [
-                    OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.error,
-                        side: BorderSide(
-                          color: AppColors.error.withOpacity(0.45),
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                      ),
-                      onPressed: () => _showRejectOrderDialog(adminCtrl, order),
-                      child: Text(
-                        'Từ chối',
-                        style: GoogleFonts.beVietnamPro(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: AppColors.onPrimary,
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                      ),
-                      onPressed: () async {
-                        await adminCtrl.approveSingleOrder(orderId);
-                        if (!mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            behavior: SnackBarBehavior.floating,
-                            backgroundColor: AppColors.secondary,
-                            content: Text(
-                              'Đã duyệt & xuất vé QR cho đơn ${order.orderCode}!',
-                              style: GoogleFonts.beVietnamPro(fontSize: 12),
-                            ),
-                          ),
-                        );
-                      },
-                      child: Text(
-                        'Duyệt & Xuất vé',
-                        style: GoogleFonts.beVietnamPro(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                )
-              else if (order.status == 'PAID')
-                ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.secondaryContainer,
-                    foregroundColor: AppColors.onSecondaryContainer,
-                    elevation: 0,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
-                  onPressed: () async {
-                    await adminCtrl.markOrderCompleted(orderId);
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        behavior: SnackBarBehavior.floating,
-                        backgroundColor: AppColors.primary,
-                        content: Text(
-                          'Đã xác nhận hoàn thành tour cho đơn ${order.orderCode}!',
-                          style: GoogleFonts.beVietnamPro(fontSize: 12),
-                        ),
-                      ),
-                    );
-                  },
-                  icon:
-                      const Icon(Icons.check_circle_outline_rounded, size: 15),
-                  label: Text(
-                    'Check-in Hoàn tất',
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
+          Text(
+            'Thanh toán: ${PaymentModel.labelForMethod(order.paymentMethod)} '
+            '• ${PaymentModel.labelForStatus(order.paymentStatus)}',
+            style: GoogleFonts.beVietnamPro(
+              fontSize: 10,
+              color: AppColors.outline,
+            ),
+          ),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                Text(
+                  AppFormatters.formatCurrency(order.totalAmount),
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primary,
                   ),
                 ),
-            ],
+                if (isCancelRequested)
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.tertiaryContainer,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                    onPressed: () async {
+                      await adminCtrl.approveDepositReserve(orderId);
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          behavior: SnackBarBehavior.floating,
+                          backgroundColor: AppColors.secondary,
+                          content: Text(
+                            'Đã duyệt phiếu bảo lưu cọc 90 ngày cho đơn ${order.orderCode}!',
+                            style: GoogleFonts.beVietnamPro(fontSize: 12),
+                          ),
+                        ),
+                      );
+                    },
+                    child: Text(
+                      'Duyệt bảo lưu cọc',
+                      style: GoogleFonts.beVietnamPro(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  )
+                else if (order.status == 'PENDING')
+                  Row(
+                    children: [
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.error,
+                          side: BorderSide(
+                            color: AppColors.error.withOpacity(0.45),
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        ),
+                        onPressed: () =>
+                            _showRejectOrderDialog(adminCtrl, order),
+                        child: Text(
+                          'Từ chối',
+                          style: GoogleFonts.beVietnamPro(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: AppColors.onPrimary,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        ),
+                        onPressed: () async {
+                          await adminCtrl.approveSingleOrder(orderId);
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              behavior: SnackBarBehavior.floating,
+                              backgroundColor: AppColors.secondary,
+                              content: Text(
+                                'Đã duyệt & xuất vé QR cho đơn ${order.orderCode}!',
+                                style: GoogleFonts.beVietnamPro(fontSize: 12),
+                              ),
+                            ),
+                          );
+                        },
+                        child: Text(
+                          'Duyệt & Xuất vé',
+                          style: GoogleFonts.beVietnamPro(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                else if (order.status == 'PAID')
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.secondaryContainer,
+                      foregroundColor: AppColors.onSecondaryContainer,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                    onPressed: () async {
+                      final isCash =
+                          order.paymentMethod?.toUpperCase() == 'CASH';
+                      await adminCtrl.markOrderCompleted(orderId);
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          behavior: SnackBarBehavior.floating,
+                          backgroundColor: AppColors.primary,
+                          content: Text(
+                            isCash
+                                ? 'Đã thu tiền mặt và xác nhận hoàn thành tour cho đơn ${order.orderCode}!'
+                                : 'Đã xác nhận hoàn thành tour cho đơn ${order.orderCode}!',
+                            style: GoogleFonts.beVietnamPro(fontSize: 12),
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.check_circle_outline_rounded,
+                        size: 15),
+                    label: Text(
+                      order.paymentMethod?.toUpperCase() == 'CASH'
+                          ? 'Thu tiền mặt & Check-in'
+                          : 'Check-in Hoàn tất',
+                      style: GoogleFonts.beVietnamPro(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ],
       ),

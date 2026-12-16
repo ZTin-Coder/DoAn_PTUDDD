@@ -1,6 +1,45 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 class OrderModel {
+  /// Sắp xếp đơn mới nhất lên đầu: ưu tiên `createdAt`, nếu thiếu/bằng nhau
+  /// thì dùng `orderId` (được sinh theo thời gian nên lớn hơn = mới hơn).
+  static int compareNewestFirst(OrderModel a, OrderModel b) {
+    final timeA = DateTime.tryParse(a.createdAt);
+    final timeB = DateTime.tryParse(b.createdAt);
+    if (timeA != null && timeB != null) {
+      final byTime = timeB.compareTo(timeA);
+      if (byTime != 0) return byTime;
+    }
+    return (b.orderId ?? 0).compareTo(a.orderId ?? 0);
+  }
+
+  static List<OrderModel> sortNewestFirst(Iterable<OrderModel> orders) =>
+      orders.toList()..sort(compareNewestFirst);
+
+  /// Thứ tự ưu tiên khi hiển thị danh sách: chưa duyệt (PENDING) → đã duyệt
+  /// nhưng chưa check-in (PAID) → hoàn thành (COMPLETED) → hủy/khác.
+  static int statusPriority(String status) {
+    switch (status.toUpperCase()) {
+      case 'PENDING':
+        return 0;
+      case 'PAID':
+        return 1;
+      case 'COMPLETED':
+        return 2;
+      default:
+        return 3;
+    }
+  }
+
+  /// Sắp theo nhóm trạng thái, trong mỗi nhóm đơn mới nhất nằm trên cùng.
+  static List<OrderModel> sortByStatusPriority(Iterable<OrderModel> orders) =>
+      orders.toList()
+        ..sort((a, b) {
+          final byStatus =
+              statusPriority(a.status).compareTo(statusPriority(b.status));
+          return byStatus != 0 ? byStatus : compareNewestFirst(a, b);
+        });
+
   final int? orderId;
   final int userId;
   final String? firebaseUid;
@@ -16,6 +55,7 @@ class OrderModel {
   final int adultCount;
   final int childCount;
   final String cabinClass;
+  final double cabinSurcharge;
   final String pickupPoint;
   final String contactName;
   final String contactPhone;
@@ -56,6 +96,7 @@ class OrderModel {
     this.adultCount = 2,
     this.childCount = 0,
     this.cabinClass = 'Deluxe Ocean View',
+    this.cabinSurcharge = 0,
     this.pickupPoint = '08:00 Sáng • Đón tại Nhà Hát Lớn Hà Nội',
     required this.contactName,
     required this.contactPhone,
@@ -101,6 +142,7 @@ class OrderModel {
       adultCount: (map['AdultCount'] as num?)?.toInt() ?? 2,
       childCount: (map['ChildCount'] as num?)?.toInt() ?? 0,
       cabinClass: (map['CabinClass'] ?? 'Deluxe Ocean View') as String,
+      cabinSurcharge: (map['CabinSurcharge'] as num?)?.toDouble() ?? 0.0,
       pickupPoint: (map['PickupPoint'] ??
           '08:00 Sáng • Đón tại Nhà Hát Lớn Hà Nội') as String,
       contactName: (map['ContactName'] ?? '') as String,
@@ -152,6 +194,7 @@ class OrderModel {
       adultCount: (data['adultCount'] as num?)?.toInt() ?? 0,
       childCount: (data['childCount'] as num?)?.toInt() ?? 0,
       cabinClass: (data['cabinClass'] ?? '') as String,
+      cabinSurcharge: (data['cabinSurcharge'] as num?)?.toDouble() ?? 0,
       pickupPoint: (data['pickupPoint'] ?? '') as String,
       contactName: (data['contactName'] ?? '') as String,
       contactPhone: (data['contactPhone'] ?? '') as String,
@@ -167,8 +210,7 @@ class OrderModel {
       destinationImage: data['destinationImage'] as String?,
       destinationDuration: data['destinationDuration'] as String?,
       provinceName: data['provinceName'] as String?,
-      paymentMethod:
-          (data['paymentMethod'] ?? data['paymentMode']) as String?,
+      paymentMethod: (data['paymentMethod'] ?? data['paymentMode']) as String?,
       transactionId: data['transactionId'] as String?,
       memberTier: data['memberTier'] as String?,
       guideName: data['guideName'] as String?,
@@ -193,6 +235,7 @@ class OrderModel {
       'adultCount': adultCount,
       'childCount': childCount,
       'cabinClass': cabinClass,
+      'cabinSurcharge': cabinSurcharge.round(),
       'pickupPoint': pickupPoint,
       'contactName': contactName,
       'contactPhone': contactPhone,
@@ -231,6 +274,7 @@ class OrderModel {
       'AdultCount': adultCount,
       'ChildCount': childCount,
       'CabinClass': cabinClass,
+      'CabinSurcharge': cabinSurcharge,
       'PickupPoint': pickupPoint,
       'ContactName': contactName,
       'ContactPhone': contactPhone,
@@ -281,6 +325,7 @@ class OrderModel {
       adultCount: adultCount,
       childCount: childCount,
       cabinClass: cabinClass,
+      cabinSurcharge: cabinSurcharge,
       pickupPoint: pickupPoint,
       contactName: contactName,
       contactPhone: contactPhone,

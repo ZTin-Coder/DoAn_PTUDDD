@@ -3,8 +3,10 @@ import 'dart:async';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:viet_du_ky/data/repositories/destination_repository.dart';
+import 'package:viet_du_ky/data/repositories/voucher_repository.dart';
 import 'package:viet_du_ky/models/category_model.dart';
 import 'package:viet_du_ky/models/destination_model.dart';
+import 'package:viet_du_ky/models/voucher_model.dart';
 
 class HomeController extends ChangeNotifier {
   static final HomeController instance = HomeController._internal();
@@ -17,16 +19,21 @@ class HomeController extends ChangeNotifier {
   bool _isLoading = false;
   String? _errorMessage;
   List<DestinationModel> _allDestinations = [];
+  List<VoucherModel> _activeVouchers = [];
   StreamSubscription<List<DestinationModel>>? _watchSubscription;
+  StreamSubscription<List<VoucherModel>>? _voucherSubscription;
 
   List<CategoryModel> get categories => _categories;
   List<DestinationModel> get popularDestinations => _popularDestinations;
+  List<VoucherModel> get activeVouchers =>
+      _activeVouchers.where((v) => v.isUsable()).toList(growable: false);
   String get selectedCategoryName => _selectedCategoryName;
   String get selectedLocationLabel => _selectedLocationLabel;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
 
   final DestinationRepository _repository = DestinationRepository();
+  final VoucherRepository _voucherRepository = VoucherRepository();
 
   Future<void> loadHomeData() async {
     _isLoading = true;
@@ -36,6 +43,11 @@ class HomeController extends ChangeNotifier {
     try {
       _categories = await _repository.getCategories();
       _allDestinations = await _repository.getDestinations();
+      try {
+        _activeVouchers = await _voucherRepository.getActiveVouchers();
+      } catch (_) {
+        // Không chặn tải địa danh nếu chưa đọc được danh sách voucher.
+      }
       _applyFilters();
       await _startWatching();
     } on FirebaseException catch (error) {
@@ -111,11 +123,24 @@ class HomeController extends ChangeNotifier {
         notifyListeners();
       },
     );
+
+    await _voucherSubscription?.cancel();
+    _voucherSubscription = _voucherRepository.watchActiveVouchers().listen(
+      (vouchers) {
+        _activeVouchers = vouchers;
+        notifyListeners();
+      },
+      onError: (_) {
+        // Giữ nguyên danh sách hiện tại nếu stream voucher gặp lỗi tạm thời.
+      },
+    );
   }
 
   Future<void> cancelRealtime() async {
     await _watchSubscription?.cancel();
     _watchSubscription = null;
+    await _voucherSubscription?.cancel();
+    _voucherSubscription = null;
   }
 
   String _firebaseError(FirebaseException error) {

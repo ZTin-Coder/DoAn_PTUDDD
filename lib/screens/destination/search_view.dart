@@ -591,8 +591,44 @@ class _SearchViewState extends State<SearchView> {
                 ),
                 const SizedBox(height: 12),
                 ElevatedButton(
-                  onPressed: searchCtrl.executeSearch,
+                  onPressed: () => searchCtrl.executeSearch(forceReload: true),
                   child: const Text('Thử lại'),
+                ),
+              ],
+            ),
+          )
+        else if (results.isEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Column(
+              children: [
+                const Icon(
+                  Icons.search_off_rounded,
+                  size: 36,
+                  color: AppColors.outline,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Không tìm thấy tour phù hợp với bộ lọc hiện tại.',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    _searchInputController.clear();
+                    searchCtrl.resetAllFilters();
+                  },
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: const Text('Đặt lại bộ lọc'),
                 ),
               ],
             ),

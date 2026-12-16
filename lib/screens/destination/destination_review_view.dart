@@ -10,6 +10,7 @@ import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
 import 'package:viet_du_ky/utils/app_routes.dart';
 import 'package:viet_du_ky/widgets/common/app_network_image.dart';
+import 'package:viet_du_ky/widgets/common/user_avatar.dart';
 
 class DestinationReviewView extends StatefulWidget {
   final int? destinationId;
@@ -438,11 +439,9 @@ class _DestinationReviewViewState extends State<DestinationReviewView> {
               Expanded(
                 child: Row(
                   children: [
-                    AppNetworkImage(
-                      imageUrl: r.userAvatar ?? AppConstants.defaultAvatarUrl,
-                      width: 40,
-                      height: 40,
-                      borderRadius: BorderRadius.circular(999),
+                    UserAvatar(
+                      imageUrl: r.userAvatar,
+                      size: 40,
                     ),
                     const SizedBox(width: 10),
                     Expanded(

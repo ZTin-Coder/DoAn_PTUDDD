@@ -5,11 +5,13 @@ import 'package:viet_du_ky/models/order_model.dart';
 import 'package:viet_du_ky/models/ticket_model.dart';
 import 'package:viet_du_ky/models/user_model.dart';
 import 'package:viet_du_ky/services/booking_pricing.dart';
+import 'package:viet_du_ky/services/booking_schedule.dart';
+import 'package:viet_du_ky/services/loyalty_service.dart';
 
 class PriceCalculationResult {
   final double adultUnitPrice;
   final double childUnitPrice;
-  final double cabinSurchargePerAdult;
+  final double cabinSurcharge;
   final double adultTotal;
   final double childTotal;
   final double subTotalBeforeTax;
@@ -20,10 +22,14 @@ class PriceCalculationResult {
   final double totalDiscount;
   final double finalTotal;
 
+  /// Tổng tiền đã gồm thuế 8% VAT (trước giảm giá), dùng để đối chiếu mức đơn
+  /// tối thiểu của Voucher.
+  double get grossTotalWithTax => subTotalBeforeTax + taxAndServiceFee;
+
   const PriceCalculationResult({
     required this.adultUnitPrice,
     required this.childUnitPrice,
-    required this.cabinSurchargePerAdult,
+    required this.cabinSurcharge,
     required this.adultTotal,
     required this.childTotal,
     required this.subTotalBeforeTax,
@@ -72,11 +78,6 @@ class BookingService {
     required String paymentMethod,
     int? voucherDiscountOverride,
   }) {
-    if (useRewardPoints) {
-      throw StateError(
-        'Sử dụng điểm thưởng tạm thời bị vô hiệu hóa.',
-      );
-    }
     final adultTicket = _findTicket(tickets, 'ADULT');
     if (adultTicket == null) {
       throw StateError('Không tìm thấy vé người lớn.');
@@ -90,10 +91,10 @@ class BookingService {
     final childBase = childTicket?.price ?? (adultBase * 0.65).roundToDouble();
 
     final surcharge = getCabinSurcharge(cabinClass);
-    final adultUnit = adultBase + surcharge;
+    final adultUnit = adultBase;
     final adultTotal = adultUnit * adultCount;
     final childTotal = childBase * childCount;
-    final subTotal = adultTotal + childTotal;
+    final subTotal = adultTotal + childTotal + surcharge;
 
     // Thuế & Phí dịch vụ du lịch (8% VAT chuẩn theo UI10: 3.850.000 * 8% = 308.000đ)
     final taxFee = BookingPricing.taxAmount(subTotal.round()).toDouble();
@@ -105,9 +106,12 @@ class BookingService {
     }
     final voucherDisc = (voucherDiscountOverride ?? 0).toDouble();
 
-    // 500 Điểm Ký Sự Gold = -100.000đ (theo đúng UI10)
+    // 1000 Điểm Ký Sự = -100.000đ (chỉ áp dụng khi đủ điểm).
     final pointsDisc = useRewardPoints
-        ? BookingPricing.pointsDiscount(500, availableUserPoints).toDouble()
+        ? BookingPricing.pointsDiscount(
+            LoyaltyService.redeemPoints,
+            availableUserPoints,
+          ).toDouble()
         : 0.0;
     final methodDisc =
         BookingPricing.paymentMethodDiscount(paymentMethod).toDouble();
@@ -119,7 +123,7 @@ class BookingService {
     return PriceCalculationResult(
       adultUnitPrice: adultUnit,
       childUnitPrice: childBase,
-      cabinSurchargePerAdult: surcharge,
+      cabinSurcharge: surcharge,
       adultTotal: adultTotal,
       childTotal: childTotal,
       subTotalBeforeTax: subTotal,
@@ -148,12 +152,19 @@ class BookingService {
     String? specialRequest,
     String? voucherCode,
     required bool useRewardPoints,
-    required String paymentMethod, // 'DEMO' | 'BANK_QR' | 'BANK_CARD'
+    required String
+        paymentMethod, // 'DEMO' | 'BANK_QR' | 'BANK_CARD' | 'WALLET' | 'CASH'
     required int voucherDiscountOverride,
     String? sourceAccount,
   }) async {
     if (user.firebaseUid == null) {
       throw Exception('Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.');
+    }
+
+    final parsedDeparture = BookingSchedule.tryParse(bookingDate);
+    if (parsedDeparture == null ||
+        !BookingSchedule.isDepartureAfterToday(parsedDeparture)) {
+      throw StateError('Ngày khởi hành phải sau ngày hiện tại.');
     }
 
     final totalGuests = adultCount + childCount;
@@ -174,7 +185,8 @@ class BookingService {
       childCount: childCount,
       cabinClass: cabinClass,
       voucherCode: voucherCode,
-      useRewardPoints: useRewardPoints,
+      useRewardPoints:
+          useRewardPoints && LoyaltyService.canRedeem(user.rewardPoints),
       availableUserPoints: user.rewardPoints,
       paymentMethod: paymentMethod,
       voucherDiscountOverride: voucherDiscountOverride,
@@ -223,9 +235,13 @@ class BookingService {
     final upperMethod = paymentMethod.trim().toUpperCase();
     final normalizedMethod = (upperMethod == 'BANK_QR' ||
             upperMethod == 'BANK_CARD' ||
+            upperMethod == 'WALLET' ||
+            upperMethod == 'CASH' ||
             upperMethod == 'DEMO')
         ? upperMethod
         : 'DEMO';
+    final redeemPoints =
+        useRewardPoints && LoyaltyService.canRedeem(user.rewardPoints);
 
     final order = OrderModel(
       orderId: requestId,
@@ -233,7 +249,7 @@ class BookingService {
       firebaseUid: user.firebaseUid,
       totalAmount: calc.finalTotal,
       bookingDate: bookingDate,
-      status: 'PAID',
+      status: 'PENDING',
       createdAt: nowIso,
       updatedAt: nowIso,
       orderCode: uniqueOrderCode,
@@ -241,6 +257,7 @@ class BookingService {
       adultCount: adultCount,
       childCount: childCount,
       cabinClass: cabinClass,
+      cabinSurcharge: calc.cabinSurcharge,
       pickupPoint: pickupPoint,
       contactName: contactName.trim(),
       contactPhone: contactPhone.trim(),
@@ -248,7 +265,7 @@ class BookingService {
       specialRequest: specialRequest?.trim(),
       voucherCode: voucherCode,
       discountAmount: calc.totalDiscount,
-      pointsUsed: (useRewardPoints && user.rewardPoints >= 500) ? 500 : 0,
+      pointsUsed: redeemPoints ? LoyaltyService.redeemPoints : 0,
       taxAmount: calc.taxAndServiceFee,
       subStatus: 'NONE',
       paymentMethod: normalizedMethod,

@@ -154,6 +154,7 @@ class ReviewController extends ChangeNotifier {
       visitDate: now.split('T').first,
       status: 'PENDING',
       moderationNote: null,
+      aiNote: moderation.toAdminModerationNote(),
       createdAt: now,
       updatedAt: now,
       sceneryRating: sceneryRating,

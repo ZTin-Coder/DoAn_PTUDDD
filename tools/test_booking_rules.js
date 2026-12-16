@@ -25,6 +25,12 @@ function makeItem(ticketId, quantity = 1, price = 1000) {
   };
 }
 
+function cabinSurchargeFor(cabinClass) {
+  if (/Royal Suite|Tổng Thống/.test(cabinClass)) return 650000;
+  if (/Panorama|VIP/.test(cabinClass)) return 300000;
+  return 0;
+}
+
 function orderData(
   orderId,
   userId,
@@ -34,8 +40,8 @@ function orderData(
   const subTotal = items.reduce(
     (sum, item) => sum + item.subTotal, 0
   );
-
-  const taxAmount = Math.round(subTotal * 0.08);
+  const surcharge = cabinSurchargeFor(cabinClass);
+  const taxAmount = Math.round((subTotal + surcharge) * 0.08);
   const adultCount = items
     .filter(item => item.ticketId !== '3')
     .reduce((sum, item) => sum + item.quantity, 0);
@@ -46,10 +52,10 @@ function orderData(
   return {
     legacyId: orderId,
     userId,
-    totalAmount: subTotal + taxAmount,
+    totalAmount: subTotal + surcharge + taxAmount,
     bookingDate: '2026-12-20',
     visitDate: '2026-12-20',
-    status: 'PAID',
+    status: 'PENDING',
     paymentMode: 'DEMO',
     adultCount,
     childCount,
@@ -59,6 +65,7 @@ function orderData(
     pointsUsed: 0,
     voucherCode: null,
     cabinClass,
+    cabinSurcharge: surcharge,
     destinationId: 1,
     ticketName: 'Vé người lớn',
     inventoryReleased: false,
@@ -86,10 +93,10 @@ function notificationData(orderId, uid, items, status) {
       quantity: item.quantity,
     })),
     type: 'tour',
-    title: status === 'PAID'
+    title: status !== 'CANCELLED'
       ? 'Đặt vé DEMO thành công'
       : 'Đơn DEMO đã được hủy',
-    content: status === 'PAID'
+    content: status !== 'CANCELLED'
       ? 'Đơn đã xác nhận'
       : 'Tồn kho đã được hoàn',
     isRead: false,
@@ -97,7 +104,7 @@ function notificationData(orderId, uid, items, status) {
 }
 
 // Transaction đặt vé
-async function book(db, data) {
+async function book(db, data, bookedStatus = 'PENDING') {
   const orderId = String(data.legacyId);
 
   const orderRef = db.collection('orders').doc(orderId);
@@ -146,7 +153,7 @@ async function book(db, data) {
 
     transaction.set(orderRef, {
       ...data,
-      status: 'PAID',
+      status: bookedStatus,
     });
     for (const item of data.items) {
       transaction.set(
@@ -180,7 +187,7 @@ async function book(db, data) {
         data.legacyId,
         data.userId,
         data.items,
-        'PAID'
+        'PENDING'
       )
     );
 
@@ -208,7 +215,7 @@ async function cancel(db, orderId) {
     const data = orderSnapshot.data();
 
     if (
-      data.status !== 'PAID' ||
+      !['PENDING', 'PAID'].includes(data.status) ||
       data.inventoryReleased !== false
     ) {
       throw new Error('Order cannot be cancelled');
@@ -399,7 +406,7 @@ async function main() {
 
     assert.equal(
       (await readDoc('orders', 123)).status,
-      'PAID'
+      'PENDING'
     );
 
     assert.equal(
@@ -408,6 +415,19 @@ async function main() {
     );
 
     console.log('PASS:first-booking');
+
+    // 1b. Khách không được tự tạo đơn đã ở trạng thái PAID (phải chờ admin duyệt)
+    console.log('CASE:self-paid-order-deny');
+
+    await assertFails(
+      book(
+        alice,
+        orderData(910, 'alice', [makeItem('1')]),
+        'PAID'
+      )
+    );
+
+    console.log('PASS:self-paid-order-deny');
 
     // 2. Đặt lại cùng requestId
     console.log('CASE:duplicate-booking');
@@ -468,7 +488,7 @@ async function main() {
 
     console.log('PASS:invalid-two-types-total');
 
-    // 6. Vé có phụ thu Royal Suite
+    // 6. Vé có phụ thu Royal Suite (1 lần/đơn, không cộng vào đơn giá vé)
     console.log('CASE:surcharge');
 
     await assertSucceeds(
@@ -477,11 +497,36 @@ async function main() {
         orderData(
           302,
           'alice',
-          [makeItem('1', 1, 651000)],
-          'Royal Suite'
+          [makeItem('1', 1, 1000)],
+          'Royal Suite Tổng Thống'
         )
       )
     );
+
+    await checkStock('1', 2);
+
+    // Chặn kiểu cũ cộng phụ thu vào unitPrice và chặn thiếu cabinSurcharge
+    await assertFails(
+      book(
+        alice,
+        orderData(
+          303,
+          'alice',
+          [makeItem('1', 1, 651000)],
+          'Royal Suite Tổng Thống'
+        )
+      )
+    );
+    const missingSurcharge = orderData(
+      304,
+      'alice',
+      [makeItem('1', 1, 1000)],
+      'Royal Suite Tổng Thống'
+    );
+    missingSurcharge.cabinSurcharge = 0;
+    missingSurcharge.taxAmount = Math.round(1000 * 0.08);
+    missingSurcharge.totalAmount = 1000 + missingSurcharge.taxAmount;
+    await assertFails(book(alice, missingSurcharge));
 
     await checkStock('1', 2);
 
@@ -741,7 +786,7 @@ async function main() {
     await checkStock('1', 2);
     assert.equal(
       (await readDoc('orders', 501)).status,
-      'PAID'
+      'PENDING'
     );
     assert.equal(
       (await readDoc('payments', 501)).status,

@@ -34,7 +34,7 @@ async function bookVoucher(
       totalAmount: 3240000 - discount,
       bookingDate: '2026-12-20',
       visitDate: '2026-12-20',
-      status: 'PAID',
+      status: 'PENDING',
       paymentMode: 'DEMO',
       adultCount: 1,
       childCount: 0,
@@ -151,7 +151,7 @@ async function bookTwoType(
       totalAmount,
       bookingDate: '2026-12-20',
       visitDate: '2026-12-20',
-      status: 'PAID',
+      status: 'PENDING',
       paymentMode: 'DEMO',
       items,
       adultCount:
@@ -328,7 +328,7 @@ async function main() {
       });
       await db.collection('orders').doc('900').set({
         userId: 'alice',
-        status: 'PAID',
+        status: 'PENDING',
         paymentMode: 'DEMO',
         adultCount: 1,
         childCount: 0,
@@ -455,7 +455,7 @@ async function main() {
       });
       await db.collection('orders').doc('940').set({
         userId: 'alice',
-        status: 'PAID',
+        status: 'PENDING',
         paymentMode: 'DEMO',
         adultCount: 1,
         childCount: 0,
@@ -526,7 +526,7 @@ async function main() {
           totalAmount: 6480000,
           bookingDate: '2026-12-20',
           visitDate: '2026-12-20',
-          status: 'PAID',
+          status: 'PENDING',
           paymentMode: 'DEMO',
           adultCount: 2,
           childCount: 0,
@@ -802,7 +802,7 @@ async function main() {
           totalAmount: 3240000,
           bookingDate: '2026-12-20',
           visitDate: '2026-12-20',
-          status: 'PAID',
+          status: 'PENDING',
           paymentMode: 'DEMO',
           adultCount: 1,
           childCount: 0,
@@ -868,7 +868,7 @@ async function main() {
           totalAmount: 3140000,
           bookingDate: '2026-12-20',
           visitDate: '2026-12-20',
-          status: 'PAID',
+          status: 'PENDING',
           paymentMode: 'DEMO',
           adultCount: 1,
           childCount: 0,

@@ -3,6 +3,7 @@ class AppConstants {
 
   static const String appName = 'Việt Du Ký';
   static const String appVersion = 'v2.4.0 Live';
+  static const String primaryAdminEmail = 'admin@vietduky.com';
   static const String dbName = 'viet_du_ky_booking.db';
   static const int dbVersion = 2;
 

@@ -35,4 +35,36 @@ void main() {
     expect(user.role, 'TRAVELER');
     expect(user.toFirestore()['role'], 'TRAVELER');
   });
+
+  test('protects primary admin from demotion while allowing secondary admins to be revoked', () {
+    final defaultPrimary = UserModel.fromFirestore('uid-primary', {
+      'email': 'admin@vietduky.com',
+      'fullName': 'Admin Chính',
+      'role': 'ADMIN',
+      'status': 'ACTIVE',
+    });
+    final flaggedPrimary = UserModel.fromFirestore('uid-flagged', {
+      'email': 'backup-owner@vietduky.com',
+      'fullName': 'Owner',
+      'role': 'ADMIN',
+      'status': 'ACTIVE',
+      'isPrimaryAdmin': true,
+    });
+    final secondaryAdmin = UserModel.fromFirestore('uid-thinh', {
+      'email': 'thinh@example.com',
+      'fullName': 'Thịnh',
+      'role': 'ADMIN',
+      'status': 'ACTIVE',
+    });
+
+    expect(defaultPrimary.isPrimaryAdmin, isTrue);
+    expect(defaultPrimary.canBeDemotedFromAdmin, isFalse);
+
+    expect(flaggedPrimary.isPrimaryAdmin, isTrue);
+    expect(flaggedPrimary.canBeDemotedFromAdmin, isFalse);
+
+    expect(secondaryAdmin.isPrimaryAdmin, isFalse);
+    expect(secondaryAdmin.isAdmin, isTrue);
+    expect(secondaryAdmin.canBeDemotedFromAdmin, isTrue);
+  });
 }

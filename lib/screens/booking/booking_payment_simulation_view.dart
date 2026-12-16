@@ -62,17 +62,23 @@ class BookingPaymentSimulationView extends StatelessWidget {
       return false;
     }
 
-    await _showBookingSuccessDialog(context, createdOrder);
+    await showBookingSuccessDialog(
+      context,
+      createdOrder,
+      fallbackMethod: args.paymentMethod,
+    );
     return true;
   }
 
-  Future<void> _showBookingSuccessDialog(
+  static Future<void> showBookingSuccessDialog(
     BuildContext context,
-    OrderModel order,
-  ) {
-    final methodLabel = WalletTransactionModel.methodLabelFor(
-      order.paymentMethod ?? args.paymentMethod,
-    );
+    OrderModel order, {
+    String? fallbackMethod,
+  }) {
+    final resolvedMethod =
+        (order.paymentMethod ?? fallbackMethod ?? 'DEMO').toUpperCase();
+    final isCash = resolvedMethod == 'CASH';
+    final methodLabel = WalletTransactionModel.methodLabelFor(resolvedMethod);
 
     return showDialog<void>(
       context: context,
@@ -110,7 +116,9 @@ class BookingPaymentSimulationView extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                'Mã đặt chỗ ${order.orderCode} đã được lưu vào Firebase. Bạn được cộng +150 điểm Ký Sự Ngọc Bích!',
+                'Mã đặt chỗ ${order.orderCode} đã được lưu và đang chờ quản trị viên duyệt, xuất vé. '
+                'Bạn sẽ nhận điểm Ký Sự khi chuyến đi hoàn tất (0,02% giá trị đơn).'
+                '${isCash ? ' Vui lòng thanh toán tiền mặt khi check-in.' : ''}',
                 textAlign: TextAlign.center,
                 style: GoogleFonts.beVietnamPro(
                   fontSize: 12,
@@ -129,7 +137,8 @@ class BookingPaymentSimulationView extends StatelessWidget {
                   children: [
                     _buildSummaryInfoRow('Mã đơn:', order.orderCode),
                     const SizedBox(height: 4),
-                    _buildSummaryInfoRow('Phương thức thanh toán:', methodLabel),
+                    _buildSummaryInfoRow(
+                        'Phương thức thanh toán:', methodLabel),
                     const SizedBox(height: 4),
                     _buildSummaryInfoRow('Ngày khởi hành:', order.bookingDate),
                     const SizedBox(height: 4),
@@ -163,7 +172,7 @@ class BookingPaymentSimulationView extends StatelessWidget {
                     );
                   },
                   child: Text(
-                    'Xem Vé Điện Tử Trong Tour Của Tôi',
+                    'Xem Đơn Trong Tour Của Tôi',
                     style: GoogleFonts.beVietnamPro(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
@@ -178,7 +187,7 @@ class BookingPaymentSimulationView extends StatelessWidget {
     );
   }
 
-  Widget _buildSummaryInfoRow(String label, String value) {
+  static Widget _buildSummaryInfoRow(String label, String value) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [

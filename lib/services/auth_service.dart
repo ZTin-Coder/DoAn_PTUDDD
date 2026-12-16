@@ -126,12 +126,14 @@ class AuthService {
   Future<bool> updateProfile({
     required String uid,
     required String fullName,
+    String? title,
     required String phone,
     required String email,
   }) =>
       _repository.updateProfile(
         uid: uid,
         fullName: fullName,
+        title: title,
         phone: phone,
         email: email,
       );

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import 'package:viet_du_ky/providers/favorite_controller.dart';
 import 'package:viet_du_ky/providers/home_controller.dart';
 import 'package:viet_du_ky/providers/notification_controller.dart';
 import 'package:viet_du_ky/models/destination_model.dart';
+import 'package:viet_du_ky/models/voucher_model.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
@@ -35,6 +37,10 @@ class _HomeViewState extends State<HomeView> {
     {'name': 'Sinh thái', 'icon': Icons.nature_people_outlined},
   ];
 
+  final PageController _voucherPageController = PageController();
+  Timer? _voucherAutoSlideTimer;
+  int _currentVoucherPage = 0;
+
   @override
   void initState() {
     super.initState();
@@ -49,11 +55,29 @@ class _HomeViewState extends State<HomeView> {
       }
       FavoriteController.instance.loadFavorites();
       NotificationController.instance.loadNotifications();
+      _startVoucherAutoSlide();
+    });
+  }
+
+  void _startVoucherAutoSlide() {
+    _voucherAutoSlideTimer?.cancel();
+    _voucherAutoSlideTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!mounted) return;
+      final vouchers = HomeController.instance.activeVouchers;
+      if (vouchers.length <= 1 || !_voucherPageController.hasClients) return;
+      final nextPage = (_currentVoucherPage + 1) % vouchers.length;
+      _voucherPageController.animateToPage(
+        nextPage,
+        duration: const Duration(milliseconds: 420),
+        curve: Curves.easeOutCubic,
+      );
     });
   }
 
   @override
   void dispose() {
+    _voucherAutoSlideTimer?.cancel();
+    _voucherPageController.dispose();
     HomeController.instance.removeListener(_onChanged);
     FavoriteController.instance.removeListener(_onChanged);
     NotificationController.instance.removeListener(_onChanged);
@@ -192,8 +216,12 @@ class _HomeViewState extends State<HomeView> {
                   const SizedBox(height: 16),
                   _buildCategoryChipsSection(homeCtrl),
                   const SizedBox(height: 18),
-                  _buildSeasonalPromoBanner(context),
-                  const SizedBox(height: 22),
+                  _buildActiveVoucherCarousel(
+                    context,
+                    homeCtrl.activeVouchers,
+                  ),
+                  if (homeCtrl.activeVouchers.isNotEmpty)
+                    const SizedBox(height: 22),
                   _buildPopularDestinationsSection(homeCtrl, favCtrl),
                   const SizedBox(height: 22),
                   _buildHeritageStoryCard(context, homeCtrl),
@@ -505,11 +533,75 @@ class _HomeViewState extends State<HomeView> {
     );
   }
 
-  Widget _buildSeasonalPromoBanner(BuildContext context) {
+  Widget _buildActiveVoucherCarousel(
+    BuildContext context,
+    List<VoucherModel> vouchers,
+  ) {
+    if (vouchers.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final safeCurrentPage =
+        _currentVoucherPage >= vouchers.length ? 0 : _currentVoucherPage;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: 184,
+          child: PageView.builder(
+            controller: _voucherPageController,
+            itemCount: vouchers.length,
+            onPageChanged: (index) {
+              if (!mounted) return;
+              setState(() => _currentVoucherPage = index);
+            },
+            itemBuilder: (context, index) => _buildVoucherCarouselCard(
+              context,
+              vouchers[index],
+            ),
+          ),
+        ),
+        if (vouchers.length > 1) ...[
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: List.generate(vouchers.length, (index) {
+              final isSelected = index == safeCurrentPage;
+              return AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                margin: const EdgeInsets.symmetric(horizontal: 3.5),
+                width: isSelected ? 18 : 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? AppColors.primary
+                      : AppColors.primary.withOpacity(0.22),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              );
+            }),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildVoucherCarouselCard(
+    BuildContext context,
+    VoucherModel voucher,
+  ) {
+    final exp = voucher.validUntil.toDate();
+    final expStr =
+        '${exp.day.toString().padLeft(2, '0')}/${exp.month.toString().padLeft(2, '0')}/${exp.year}';
+    final minOrderText = voucher.minOrderAmount > 0
+        ? 'Đơn từ ${AppFormatters.formatCurrency(voucher.minOrderAmount)}'
+        : 'Mọi đơn hàng';
+    final discountText =
+        voucher.formatDiscountLabel(AppFormatters.formatCurrency).toUpperCase();
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppConstants.margin),
       child: Container(
-        height: 168,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(28),
           boxShadow: [
@@ -534,9 +626,9 @@ class _HomeViewState extends State<HomeView> {
                   begin: Alignment.centerLeft,
                   end: Alignment.centerRight,
                   colors: [
-                    AppColors.primary.withOpacity(0.92),
-                    AppColors.primaryContainer.withOpacity(0.65),
-                    Colors.transparent,
+                    AppColors.primary.withOpacity(0.94),
+                    AppColors.primaryContainer.withOpacity(0.78),
+                    AppColors.primary.withOpacity(0.35),
                   ],
                 ),
               ),
@@ -547,39 +639,53 @@ class _HomeViewState extends State<HomeView> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.tertiaryFixed,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      'MÙA THU VÀNG DI SẢN • -20%',
-                      style: GoogleFonts.beVietnamPro(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.4,
-                        color: AppColors.onTertiaryFixed,
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.tertiaryFixed,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            'ƯU ĐÃI ĐANG MỞ • $discountText',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.beVietnamPro(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.4,
+                              color: AppColors.onTertiaryFixed,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Ưu đãi Du thuyền Vịnh Hạ Long',
+                        voucher.description.trim().isNotEmpty
+                            ? voucher.description.trim()
+                            : 'Ưu đãi đặt tour Việt Du Ký',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.beVietnamPro(
-                          fontSize: 18,
+                          fontSize: 17,
                           fontWeight: FontWeight.w700,
                           color: Colors.white,
                         ),
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 3),
                       Text(
-                        'Nhập mã VIETDUKY20 giảm ngay 200.000đ',
+                        '$minOrderText • HSD $expStr',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.beVietnamPro(
                           fontSize: 12,
                           color: AppColors.primaryFixed,
@@ -601,14 +707,14 @@ class _HomeViewState extends State<HomeView> {
                       ),
                       onPressed: () {
                         Clipboard.setData(
-                          const ClipboardData(text: 'VIETDUKY20'),
+                          ClipboardData(text: voucher.code),
                         );
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             behavior: SnackBarBehavior.floating,
                             backgroundColor: AppColors.secondary,
                             content: Text(
-                              'Đã sao chép mã ưu đãi VIETDUKY20!',
+                              'Đã sao chép mã ưu đãi ${voucher.code}!',
                               style: GoogleFonts.beVietnamPro(fontSize: 12),
                             ),
                           ),
@@ -616,7 +722,9 @@ class _HomeViewState extends State<HomeView> {
                       },
                       icon: const Icon(Icons.content_copy_rounded, size: 14),
                       label: Text(
-                        'Nhận mã VIETDUKY20',
+                        'Nhận mã ${voucher.code}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.beVietnamPro(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,

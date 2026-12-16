@@ -1,13 +1,17 @@
 import 'dart:ui';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:viet_du_ky/providers/booking_controller.dart';
 import 'package:viet_du_ky/models/destination_model.dart';
+import 'package:viet_du_ky/services/booking_pricing.dart';
+import 'package:viet_du_ky/services/booking_schedule.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
 import 'package:viet_du_ky/utils/app_routes.dart';
 import 'package:viet_du_ky/widgets/common/app_network_image.dart';
+import 'package:viet_du_ky/widgets/common/cancellation_policy_dialog.dart';
 
 class BookingDetailView extends StatefulWidget {
   const BookingDetailView({super.key});
@@ -21,29 +25,25 @@ class _BookingDetailViewState extends State<BookingDetailView> {
   final TextEditingController _phoneController = TextEditingController();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _noteController = TextEditingController();
+  bool _acceptedPolicy = false;
+  late final TapGestureRecognizer _policyTapRecognizer;
 
   static const List<Map<String, String>> _cabinOptions = [
     {
-      'name': 'Deluxe Ocean View',
+      'name': BookingPricing.cabinStandard,
       'desc': 'Ban công riêng hướng vịnh • Tiêu chuẩn 5 sao',
       'surcharge': '+0đ',
     },
     {
-      'name': 'Panorama Balcony VIP',
+      'name': BookingPricing.cabinPanorama,
       'desc': 'Tầng thượng toàn cảnh 180° • Tặng rượu vang chào mừng',
-      'surcharge': '+300.000đ/khách',
+      'surcharge': '+300.000đ/đơn',
     },
     {
-      'name': 'Royal Suite Tổng Thống',
+      'name': BookingPricing.cabinRoyal,
       'desc': 'Bể sục Jacuzzi riêng & quản gia phục vụ 24/7',
-      'surcharge': '+650.000đ/khách',
+      'surcharge': '+650.000đ/đơn',
     },
-  ];
-
-  static const List<String> _pickupOptions = [
-    '08:00 Sáng • Đón tại Nhà Hát Lớn Hà Nội',
-    '06:30 Sáng • Đón tại Phố Cổ Hoàn Kiếm (Limousine VIP)',
-    '11:30 Trưa • Tự túc có mặt tại Cảng Tuần Châu, Hạ Long',
   ];
 
   @override
@@ -54,12 +54,14 @@ class _BookingDetailViewState extends State<BookingDetailView> {
     _phoneController.text = ctrl.contactPhone;
     _emailController.text = ctrl.contactEmail;
     _noteController.text = ctrl.specialRequest;
+    _policyTapRecognizer = TapGestureRecognizer()..onTap = _openPolicyDialog;
     ctrl.addListener(_onChanged);
   }
 
   @override
   void dispose() {
     BookingController.instance.removeListener(_onChanged);
+    _policyTapRecognizer.dispose();
     _nameController.dispose();
     _phoneController.dispose();
     _emailController.dispose();
@@ -67,17 +69,31 @@ class _BookingDetailViewState extends State<BookingDetailView> {
     super.dispose();
   }
 
+  Future<void> _openPolicyDialog() async {
+    final agreed = await CancellationPolicyDialog.show(
+      context,
+      showAgreeButton: true,
+    );
+    if (agreed == true && mounted) {
+      setState(() => _acceptedPolicy = true);
+    }
+  }
+
   void _onChanged() {
     if (mounted) setState(() {});
   }
 
   Future<void> _pickDepartureDate(BookingController ctrl) async {
-    final now = DateTime.now();
+    final earliest = BookingSchedule.earliestDeparture();
+    final current = BookingSchedule.tryParse(ctrl.departureDate);
+    final initial = current != null && !current.isBefore(earliest)
+        ? current
+        : BookingSchedule.defaultDeparture();
     final picked = await showDatePicker(
       context: context,
-      initialDate: now.add(const Duration(days: 5)),
-      firstDate: now,
-      lastDate: now.add(const Duration(days: 365)),
+      initialDate: initial,
+      firstDate: earliest,
+      lastDate: earliest.add(const Duration(days: 365)),
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
@@ -92,16 +108,49 @@ class _BookingDetailViewState extends State<BookingDetailView> {
       },
     );
     if (picked != null) {
-      final end = picked.add(const Duration(days: 2));
-      final startStr =
-          '${picked.day.toString().padLeft(2, '0')}/${picked.month.toString().padLeft(2, '0')}/${picked.year}';
-      final endStr =
-          '${end.day.toString().padLeft(2, '0')}/${end.month.toString().padLeft(2, '0')}/${end.year}';
-      ctrl.setDepartureDates(startStr, endStr);
+      final days = BookingSchedule.daysFromDuration(
+        ctrl.bookingDestination?.duration,
+      );
+      ctrl.setDepartureDates(
+        BookingSchedule.format(picked),
+        BookingSchedule.format(BookingSchedule.returnDate(picked, days)),
+      );
     }
   }
 
   void _proceedToCheckout(BookingController ctrl) {
+    final parsedDeparture = BookingSchedule.tryParse(ctrl.departureDate);
+    if (parsedDeparture == null ||
+        !BookingSchedule.isDepartureAfterToday(parsedDeparture)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.error,
+          content: Text(
+            'Ngày khởi hành phải sau ngày hiện tại.',
+            style: GoogleFonts.beVietnamPro(fontSize: 12),
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (ctrl.totalRemainingSeats < ctrl.adultCount + ctrl.childCount ||
+        ctrl.adultCount > ctrl.adultRemainingStock ||
+        ctrl.childCount > ctrl.childRemainingStock) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.error,
+          content: Text(
+            'Số suất còn lại không đủ cho số lượng hành khách đã chọn.',
+            style: GoogleFonts.beVietnamPro(fontSize: 12),
+          ),
+        ),
+      );
+      return;
+    }
+
     if (_nameController.text.trim().isEmpty ||
         _phoneController.text.trim().isEmpty ||
         _emailController.text.trim().isEmpty) {
@@ -111,6 +160,20 @@ class _BookingDetailViewState extends State<BookingDetailView> {
           backgroundColor: AppColors.error,
           content: Text(
             'Vui lòng điền đầy đủ Họ tên, Số điện thoại và Email nhận vé điện tử.',
+            style: GoogleFonts.beVietnamPro(fontSize: 12),
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (!_acceptedPolicy) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.error,
+          content: Text(
+            'Vui lòng chấp nhận chính sách Đặt và hủy tour trước khi tiếp tục.',
             style: GoogleFonts.beVietnamPro(fontSize: 12),
           ),
         ),
@@ -164,6 +227,8 @@ class _BookingDetailViewState extends State<BookingDetailView> {
                 _buildCabinClassSelector(ctrl),
                 const SizedBox(height: 16),
                 _buildContactInfoCard(),
+                const SizedBox(height: 12),
+                _buildPolicyConsentCard(),
               ],
             ),
           ),
@@ -360,36 +425,43 @@ class _BookingDetailViewState extends State<BookingDetailView> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.calendar_month_rounded,
-                        size: 20,
-                        color: AppColors.primary,
-                      ),
-                      const SizedBox(width: 10),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Ngày khởi hành - Ngày về',
-                            style: GoogleFonts.beVietnamPro(
-                              fontSize: 11,
-                              color: AppColors.outline,
-                            ),
+                  Expanded(
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.calendar_month_rounded,
+                          size: 20,
+                          color: AppColors.primary,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Ngày khởi hành - Ngày về',
+                                style: GoogleFonts.beVietnamPro(
+                                  fontSize: 11,
+                                  color: AppColors.outline,
+                                ),
+                              ),
+                              Text(
+                                '${ctrl.departureDate} → ${ctrl.returnDate}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.beVietnamPro(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.onSurface,
+                                ),
+                              ),
+                            ],
                           ),
-                          Text(
-                            '${ctrl.departureDate} → ${ctrl.returnDate}',
-                            style: GoogleFonts.beVietnamPro(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.onSurface,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
+                  const SizedBox(width: 8),
                   Text(
                     'Đổi ngày',
                     style: GoogleFonts.beVietnamPro(
@@ -412,7 +484,7 @@ class _BookingDetailViewState extends State<BookingDetailView> {
             ),
           ),
           const SizedBox(height: 6),
-          ..._pickupOptions.map((opt) {
+          ...ctrl.pickupOptions.map((opt) {
             final isSelected = ctrl.pickupPoint == opt;
             return GestureDetector(
               onTap: () => ctrl.setPickupPoint(opt),
@@ -476,20 +548,56 @@ class _BookingDetailViewState extends State<BookingDetailView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Số lượng hành khách',
-            style: GoogleFonts.beVietnamPro(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: AppColors.primary,
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  'Số lượng hành khách',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: ctrl.totalRemainingSeats > 0
+                      ? AppColors.secondaryContainer
+                      : AppColors.errorContainer,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  ctrl.totalRemainingSeats > 0
+                      ? 'Còn ${ctrl.totalRemainingSeats} suất'
+                      : 'Hết chỗ',
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: ctrl.totalRemainingSeats > 0
+                        ? AppColors.onSecondaryContainer
+                        : AppColors.onErrorContainer,
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           _buildCounterRow(
             title: 'Người lớn (>12 tuổi)',
             subtitle:
-                '${AppFormatters.formatCurrency(estimate.adultUnitPrice)} / khách',
+                '${AppFormatters.formatCurrency(estimate.adultUnitPrice)} / khách • Còn ${ctrl.adultRemainingStock} suất',
             count: ctrl.adultCount,
+            canDecrement: ctrl.adultCount > 1,
+            canIncrement: ctrl.canIncrementAdult,
             onDecrement: () => ctrl.updateAdultCount(-1),
             onIncrement: () => ctrl.updateAdultCount(1),
           ),
@@ -497,8 +605,10 @@ class _BookingDetailViewState extends State<BookingDetailView> {
           _buildCounterRow(
             title: 'Trẻ em (4 - 11 tuổi)',
             subtitle:
-                '${AppFormatters.formatCurrency(estimate.childUnitPrice)} / bé',
+                '${AppFormatters.formatCurrency(estimate.childUnitPrice)} / bé • Còn ${ctrl.childRemainingStock} suất',
             count: ctrl.childCount,
+            canDecrement: ctrl.childCount > 0,
+            canIncrement: ctrl.canIncrementChild,
             onDecrement: () => ctrl.updateChildCount(-1),
             onIncrement: () => ctrl.updateChildCount(1),
           ),
@@ -511,38 +621,47 @@ class _BookingDetailViewState extends State<BookingDetailView> {
     required String title,
     required String subtitle,
     required int count,
+    required bool canDecrement,
+    required bool canIncrement,
     required VoidCallback onDecrement,
     required VoidCallback onIncrement,
   }) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              style: GoogleFonts.beVietnamPro(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: AppColors.onSurface,
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.beVietnamPro(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.onSurface,
+                ),
               ),
-            ),
-            Text(
-              subtitle,
-              style: GoogleFonts.beVietnamPro(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: AppColors.secondary,
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.beVietnamPro(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.secondary,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
+        const SizedBox(width: 8),
         Row(
           children: [
             _buildRoundStepButton(
               icon: Icons.remove_rounded,
-              onTap: onDecrement,
+              onTap: canDecrement ? onDecrement : null,
             ),
             SizedBox(
               width: 36,
@@ -558,7 +677,7 @@ class _BookingDetailViewState extends State<BookingDetailView> {
             ),
             _buildRoundStepButton(
               icon: Icons.add_rounded,
-              onTap: onIncrement,
+              onTap: canIncrement ? onIncrement : null,
               isPrimary: true,
             ),
           ],
@@ -569,23 +688,28 @@ class _BookingDetailViewState extends State<BookingDetailView> {
 
   Widget _buildRoundStepButton({
     required IconData icon,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
     bool isPrimary = false,
   }) {
+    final enabled = onTap != null;
     return GestureDetector(
       onTap: onTap,
-      child: Container(
-        width: 34,
-        height: 34,
-        decoration: BoxDecoration(
-          color: isPrimary ? AppColors.primary : AppColors.surfaceContainerHigh,
-          shape: BoxShape.circle,
-        ),
-        alignment: Alignment.center,
-        child: Icon(
-          icon,
-          size: 18,
-          color: isPrimary ? AppColors.onPrimary : AppColors.onSurface,
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.4,
+        child: Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color:
+                isPrimary ? AppColors.primary : AppColors.surfaceContainerHigh,
+            shape: BoxShape.circle,
+          ),
+          alignment: Alignment.center,
+          child: Icon(
+            icon,
+            size: 18,
+            color: isPrimary ? AppColors.onPrimary : AppColors.onSurface,
+          ),
         ),
       ),
     );
@@ -722,6 +846,57 @@ class _BookingDetailViewState extends State<BookingDetailView> {
             controller: _noteController,
             label: 'Yêu cầu đặc biệt (ăn chay, đón sân bay...)',
             icon: Icons.note_alt_outlined,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPolicyConsentCard() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: _acceptedPolicy
+              ? AppColors.primary.withValues(alpha: 0.4)
+              : AppColors.outlineVariant,
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Checkbox(
+            value: _acceptedPolicy,
+            activeColor: AppColors.primary,
+            onChanged: (val) => setState(() => _acceptedPolicy = val ?? false),
+          ),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                style: GoogleFonts.beVietnamPro(
+                  fontSize: 12,
+                  color: AppColors.onSurface,
+                  height: 1.4,
+                ),
+                children: [
+                  const TextSpan(text: 'Tôi chấp nhận '),
+                  TextSpan(
+                    text: 'chính sách Đặt và hủy tour',
+                    recognizer: _policyTapRecognizer,
+                    style: GoogleFonts.beVietnamPro(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primary,
+                      decoration: TextDecoration.underline,
+                      decorationColor: AppColors.primary,
+                    ),
+                  ),
+                  const TextSpan(text: ' của ứng dụng.'),
+                ],
+              ),
+            ),
           ),
         ],
       ),

@@ -6,16 +6,24 @@ import 'package:viet_du_ky/providers/favorite_controller.dart';
 import 'package:viet_du_ky/models/destination_model.dart';
 import 'package:viet_du_ky/models/order_model.dart';
 import 'package:viet_du_ky/screens/user/write_review_view.dart';
+import 'package:viet_du_ky/services/cancellation_policy.dart';
+import 'package:viet_du_ky/services/ticket_image_saver.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
 import 'package:viet_du_ky/utils/app_routes.dart';
 import 'package:viet_du_ky/widgets/common/app_network_image.dart';
+import 'package:viet_du_ky/widgets/common/cancellation_policy_dialog.dart';
 import 'package:viet_du_ky/widgets/common/traveler_bottom_nav.dart';
 
 class MyToursView extends StatefulWidget {
   final bool initialHistory;
-  const MyToursView({super.key, this.initialHistory = false});
+  final bool initialSaved;
+  const MyToursView({
+    super.key,
+    this.initialHistory = false,
+    this.initialSaved = false,
+  });
 
   @override
   State<MyToursView> createState() => _MyToursViewState();
@@ -27,7 +35,11 @@ class _MyToursViewState extends State<MyToursView> {
   @override
   void initState() {
     super.initState();
-    if (widget.initialHistory) _selectedTabIndex = 2;
+    if (widget.initialHistory) {
+      _selectedTabIndex = 2;
+    } else if (widget.initialSaved) {
+      _selectedTabIndex = 1;
+    }
     BookingController.instance.addListener(_onChanged);
     FavoriteController.instance.addListener(_onChanged);
 
@@ -49,122 +61,226 @@ class _MyToursViewState extends State<MyToursView> {
   }
 
   void _showETicketModal(OrderModel order) {
+    final ticketBoundaryKey = GlobalKey();
+    var isSavingImage = false;
+
     showDialog<void>(
       context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: AppColors.surfaceContainerLowest,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.secondaryContainer,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  'VÉ ĐIỆN TỬ E-TICKET VIỆT DU KÝ',
-                  style: GoogleFonts.beVietnamPro(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.onSecondaryContainer,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                order.destinationName ?? 'Hành trình Di sản Việt Nam',
-                textAlign: TextAlign.center,
-                style: GoogleFonts.beVietnamPro(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.primary,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Mã đặt chỗ: ${order.orderCode} • Khởi hành: ${order.bookingDate}',
-                style: GoogleFonts.beVietnamPro(
-                  fontSize: 12,
-                  color: AppColors.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Container(
-                width: 156,
-                height: 156,
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: AppColors.primary.withOpacity(0.2),
-                    width: 1.5,
-                  ),
-                ),
-                alignment: Alignment.center,
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(
-                      Icons.qr_code_2_rounded,
-                      size: 104,
-                      color: AppColors.primary,
+      builder: (ctx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => Dialog(
+          backgroundColor: AppColors.surfaceContainerLowest,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                RepaintBoundary(
+                  key: ticketBoundaryKey,
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceContainerLowest,
+                      borderRadius: BorderRadius.circular(20),
                     ),
-                    Text(
-                      order.orderCode,
-                      style: GoogleFonts.beVietnamPro(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primary,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.secondaryContainer,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            'VÉ ĐIỆN TỬ E-TICKET VIỆT DU KÝ',
+                            style: GoogleFonts.beVietnamPro(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.onSecondaryContainer,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          order.destinationName ?? 'Hành trình Di sản Việt Nam',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.beVietnamPro(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primary,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Mã đặt chỗ: ${order.orderCode} • Khởi hành: ${order.bookingDate}',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.beVietnamPro(
+                            fontSize: 12,
+                            color: AppColors.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Container(
+                          width: 156,
+                          height: 156,
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: AppColors.primary.withOpacity(0.2),
+                              width: 1.5,
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(
+                                Icons.qr_code_2_rounded,
+                                size: 104,
+                                color: AppColors.primary,
+                              ),
+                              Text(
+                                order.orderCode,
+                                style: GoogleFonts.beVietnamPro(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.primary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            children: [
+                              _buildTicketRow('Hành khách:', order.guestSummaryText),
+                              const SizedBox(height: 4),
+                              _buildTicketRow('Hạng dịch vụ:', order.cabinClass),
+                              const SizedBox(height: 4),
+                              _buildTicketRow('Điểm đón:', order.pickupPoint),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 44,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.primary,
+                            side: const BorderSide(color: AppColors.primary),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                          onPressed: isSavingImage
+                              ? null
+                              : () async {
+                                  setDialogState(() => isSavingImage = true);
+                                  try {
+                                    final savedPath =
+                                        await TicketImageSaver.saveBoundaryToGallery(
+                                      boundaryKey: ticketBoundaryKey,
+                                      orderCode: order.orderCode,
+                                    );
+                                    if (!mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        behavior: SnackBarBehavior.floating,
+                                        backgroundColor: AppColors.secondary,
+                                        content: Text(
+                                          'Đã lưu ảnh vé vào $savedPath',
+                                          style: GoogleFonts.beVietnamPro(
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  } catch (error) {
+                                    if (!mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        behavior: SnackBarBehavior.floating,
+                                        backgroundColor: AppColors.error,
+                                        content: Text(
+                                          'Không thể lưu ảnh vé: $error',
+                                          style: GoogleFonts.beVietnamPro(
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  } finally {
+                                    if (dialogCtx.mounted) {
+                                      setDialogState(() => isSavingImage = false);
+                                    }
+                                  }
+                                },
+                          icon: isSavingImage
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.download_rounded, size: 18),
+                          label: Text(
+                            isSavingImage ? 'Đang lưu...' : 'Lưu ảnh vé',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.beVietnamPro(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: SizedBox(
+                        height: 44,
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primary,
+                            foregroundColor: AppColors.onPrimary,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                          onPressed: () => Navigator.pop(ctx),
+                          child: Text(
+                            'Đóng Mã Vé',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.beVietnamPro(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Column(
-                  children: [
-                    _buildTicketRow('Hành khách:', order.guestSummaryText),
-                    const SizedBox(height: 4),
-                    _buildTicketRow('Hạng dịch vụ:', order.cabinClass),
-                    const SizedBox(height: 4),
-                    _buildTicketRow('Điểm đón:', order.pickupPoint),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                height: 44,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: AppColors.onPrimary,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
-                  onPressed: () => Navigator.pop(ctx),
-                  child: Text(
-                    'Đóng Mã Vé',
-                    style:
-                        GoogleFonts.beVietnamPro(fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -191,6 +307,10 @@ class _MyToursViewState extends State<MyToursView> {
               children: [
                 Text('Ngày tham quan: ${order.bookingDate}'),
                 Text('Voucher: ${order.voucherCode ?? 'Không'}'),
+                if (order.cabinSurcharge > 0)
+                  Text(
+                    'Phụ thu hạng cabin: ${AppFormatters.formatCurrency(order.cabinSurcharge)}',
+                  ),
                 Text(
                   'Thuế: ${AppFormatters.formatCurrency(order.taxAmount)}',
                 ),
@@ -270,15 +390,86 @@ class _MyToursViewState extends State<MyToursView> {
 
   Future<void> _requestCancelOrPostpone(OrderModel order) async {
     if (order.orderId == null) return;
+    final estimate = CancellationPolicy.evaluate(
+      orderStatus: order.status,
+      totalAmount: order.totalAmount,
+      departureDate: order.bookingDate,
+      isCashUncollected: order.paymentMethod?.toUpperCase() == 'CASH',
+    );
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: Text('Hủy đơn ${order.orderCode}?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              estimate.tierTitle,
+              style: GoogleFonts.beVietnamPro(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppColors.primary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              estimate.isCashUncollected
+                  ? estimate.tierDescription
+                  : estimate.refundAmount > 0
+                      ? 'Hoàn ${estimate.refundPercent}% (${AppFormatters.formatCurrency(estimate.refundAmount)}) về Ví Du Ký Pay.'
+                      : estimate.tierDescription,
+              style: GoogleFonts.beVietnamPro(
+                fontSize: 13,
+                color: AppColors.onSurface,
+              ),
+            ),
+            const SizedBox(height: 10),
+            InkWell(
+              onTap: () => CancellationPolicyDialog.show(dialogCtx),
+              child: Text(
+                'Xem chi tiết chính sách Đặt và hủy tour',
+                style: GoogleFonts.beVietnamPro(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primary,
+                  decoration: TextDecoration.underline,
+                  decorationColor: AppColors.primary,
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('Quay lại'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: const Text('Xác nhận hủy'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
     try {
       await BookingController.instance.cancelOrder(order.orderId!);
       if (!mounted) return;
+      final refundText = estimate.isCashUncollected
+          ? 'Đã hủy đơn tiền mặt ${order.orderCode} và hoàn tồn kho.'
+          : estimate.refundAmount > 0
+              ? 'Đã hủy đơn ${order.orderCode} và hoàn ${estimate.refundPercent}% (${AppFormatters.formatCurrency(estimate.refundAmount)}) về Ví Du Ký Pay.'
+              : 'Đã hủy đơn ${order.orderCode}. Hủy trong 24h trước khởi hành nên không hoàn tiền.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.tertiaryContainer,
+          backgroundColor: AppColors.secondary,
           content: Text(
-            'Đã hủy đơn DEMO ${order.orderCode} và hoàn tồn kho.',
+            refundText,
             style: GoogleFonts.beVietnamPro(fontSize: 12),
           ),
         ),
@@ -303,12 +494,14 @@ class _MyToursViewState extends State<MyToursView> {
     final bookingCtrl = BookingController.instance;
     final favCtrl = FavoriteController.instance;
 
-    final upcomingOrders = bookingCtrl.myOrders
-        .where((o) => o.status == 'PENDING' || o.status == 'PAID')
-        .toList();
-    final historyOrders = bookingCtrl.myOrders
-        .where((o) => o.status == 'COMPLETED' || o.status == 'CANCELLED')
-        .toList();
+    final upcomingOrders = OrderModel.sortByStatusPriority(
+      bookingCtrl.myOrders
+          .where((o) => o.status == 'PENDING' || o.status == 'PAID'),
+    );
+    final historyOrders = OrderModel.sortByStatusPriority(
+      bookingCtrl.myOrders
+          .where((o) => o.status == 'COMPLETED' || o.status == 'CANCELLED'),
+    );
     final savedDestinations = favCtrl.favoriteDestinations;
 
     return Scaffold(
@@ -578,6 +771,15 @@ class _MyToursViewState extends State<MyToursView> {
                             color: AppColors.primary,
                           ),
                         ),
+                        if (order.paymentMethod?.toUpperCase() == 'CASH')
+                          Text(
+                            'Thanh toán tiền mặt khi check-in',
+                            style: GoogleFonts.beVietnamPro(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.tertiary,
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -594,25 +796,41 @@ class _MyToursViewState extends State<MyToursView> {
                   Expanded(
                     child: SizedBox(
                       height: 40,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: AppColors.onPrimary,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        ),
-                        onPressed: () => _showETicketModal(order),
-                        icon: const Icon(Icons.qr_code_rounded, size: 16),
-                        label: Text(
-                          'Xem Vé E-Ticket',
-                          style: GoogleFonts.beVietnamPro(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
+                      child: isPaid
+                          ? ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.primary,
+                                foregroundColor: AppColors.onPrimary,
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                              onPressed: () => _showETicketModal(order),
+                              icon: const Icon(Icons.qr_code_rounded, size: 16),
+                              label: Text(
+                                'Xem Vé E-Ticket',
+                                style: GoogleFonts.beVietnamPro(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            )
+                          : Container(
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: AppColors.tertiaryFixed,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                'Chờ quản trị viên duyệt vé',
+                                style: GoogleFonts.beVietnamPro(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.onTertiaryFixed,
+                                ),
+                              ),
+                            ),
                     ),
                   ),
                   if (!isCancelReq) ...[
@@ -755,7 +973,8 @@ class _MyToursViewState extends State<MyToursView> {
     if (booking.reviewHistoryError != null) {
       return Column(children: [
         Text(booking.reviewHistoryError!),
-        TextButton(onPressed: booking.loadMyOrders, child: const Text('Tải lại')),
+        TextButton(
+            onPressed: booking.loadMyOrders, child: const Text('Tải lại')),
       ]);
     }
     if (orders.isEmpty) {
@@ -911,7 +1130,9 @@ class _MyToursViewState extends State<MyToursView> {
                   ),
                 ),
               ],
-              if (isCompleted && (review == null || review.status == 'HIDDEN') && order.orderId != null) ...[
+              if (isCompleted &&
+                  (review == null || review.status == 'HIDDEN') &&
+                  order.orderId != null) ...[
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
@@ -928,9 +1149,11 @@ class _MyToursViewState extends State<MyToursView> {
                     onPressed: () async {
                       await Navigator.push(
                         context,
-                        MaterialPageRoute(builder: (_) => WriteReviewView(
-                          order: order, existingReview: review,
-                        )),
+                        MaterialPageRoute(
+                            builder: (_) => WriteReviewView(
+                                  order: order,
+                                  existingReview: review,
+                                )),
                       );
                       if (mounted) {
                         await BookingController.instance.loadMyOrders();
@@ -938,7 +1161,9 @@ class _MyToursViewState extends State<MyToursView> {
                     },
                     icon: const Icon(Icons.star_outline_rounded, size: 17),
                     label: Text(
-                      review == null ? 'Viết đánh giá' : 'Chỉnh sửa và gửi duyệt lại',
+                      review == null
+                          ? 'Viết đánh giá'
+                          : 'Chỉnh sửa và gửi duyệt lại',
                       style: GoogleFonts.beVietnamPro(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,

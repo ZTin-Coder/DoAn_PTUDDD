@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:viet_du_ky/providers/admin_controller.dart';
 import 'package:viet_du_ky/models/destination_model.dart';
+import 'package:viet_du_ky/models/ticket_model.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
@@ -48,21 +49,63 @@ class _TourManagementViewState extends State<TourManagementView> {
     if (mounted) setState(() {});
   }
 
-  void _showEditTourBottomSheet(
+  Future<void> _showEditTourBottomSheet(
     AdminController adminCtrl,
     DestinationModel tour,
-  ) {
+  ) async {
+    List<TicketModel> tickets = const [];
+    var booked = (adultBooked: 0, childBooked: 0);
+    if (tour.destinationId != null) {
+      try {
+        final results = await Future.wait([
+          adminCtrl.loadTicketsForDestination(tour.destinationId!),
+          adminCtrl.loadActiveBookedCounts(tour.destinationId!),
+        ]);
+        tickets = results[0] as List<TicketModel>;
+        booked = results[1] as ({int adultBooked, int childBooked});
+      } catch (_) {
+        tickets = const [];
+      }
+    }
+    if (!mounted) return;
+
+    TicketModel? findTicket(String type) {
+      for (final t in tickets) {
+        final tType = t.ticketType?.toUpperCase();
+        final name = t.ticketName.toLowerCase();
+        if (tType == type ||
+            (type == 'ADULT' &&
+                (name.contains('người lớn') || name.contains('adult'))) ||
+            (type == 'CHILD' &&
+                (name.contains('trẻ em') || name.contains('child')))) {
+          return t;
+        }
+      }
+      return null;
+    }
+
+    final adultTicket = findTicket('ADULT');
+    final childTicket = findTicket('CHILD');
+
+    final initialAdultTotal =
+        (adultTicket?.stockQuantity ?? tour.maxCapacity) + booked.adultBooked;
+    final initialChildTotal =
+        (childTicket?.stockQuantity ?? 0) + booked.childBooked;
+
     final nameCtrl = TextEditingController(text: tour.name);
-    final priceCtrl =
-        TextEditingController(text: tour.basePrice.toStringAsFixed(0));
-    final childPriceCtrl = TextEditingController(
-      text: (tour.basePrice * 0.65).round().toString(),
+    final priceCtrl = TextEditingController(
+      text: (adultTicket?.price ?? tour.basePrice).toStringAsFixed(0),
     );
-    final adultStockCtrl = TextEditingController(text: '${tour.maxCapacity}');
-    final childStockCtrl = TextEditingController(text: '${tour.maxCapacity}');
+    final childPriceCtrl = TextEditingController(
+      text: (childTicket?.price ?? (tour.basePrice * 0.65).roundToDouble())
+          .toStringAsFixed(0),
+    );
+    final adultStockCtrl = TextEditingController(text: '$initialAdultTotal');
+    final childStockCtrl = TextEditingController(text: '$initialChildTotal');
     final imageUrlsCtrl = TextEditingController();
-    final capCtrl = TextEditingController(text: '${tour.maxCapacity}');
     final guideCtrl = TextEditingController(text: tour.guideName);
+    String? errorText;
+    var isSaving = false;
 
     showModalBottomSheet<void>(
       context: context,
@@ -71,182 +114,349 @@ class _TourManagementViewState extends State<TourManagementView> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(
-          left: 20,
-          right: 20,
-          top: 20,
-          bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Cập nhật Tour ${tour.tourCode}',
-                  style: GoogleFonts.beVietnamPro(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary,
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Tên điểm đến / Hành trình',
+      builder: (ctx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          final adultTotal = int.tryParse(adultStockCtrl.text.trim()) ?? -1;
+          final childTotal = int.tryParse(childStockCtrl.text.trim()) ?? -1;
+          final adultRemaining =
+              adultTotal >= 0 ? adultTotal - booked.adultBooked : 0;
+          final childRemaining =
+              childTotal >= 0 ? childTotal - booked.childBooked : 0;
+
+          Widget buildCapacityStepper({
+            required String label,
+            required TextEditingController controller,
+            required int currentTotal,
+            required int minBooked,
+          }) {
+            final canDecrement = currentTotal > minBooked;
+            return Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(14),
               ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: priceCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Đơn giá niêm yết (VNĐ)',
-              ),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: childPriceCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Giá vé trẻ em',
-                    ),
+              child: Row(
+                children: [
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 28, minHeight: 28),
+                    onPressed: canDecrement
+                        ? () {
+                            setSheetState(() {
+                              controller.text = '${currentTotal - 1}';
+                              errorText = null;
+                            });
+                          }
+                        : null,
+                    icon: const Icon(Icons.remove_circle_outline_rounded, size: 18),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextField(
-                    controller: adultStockCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Tồn ADULT',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: childStockCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Tồn CHILD',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: imageUrlsCtrl,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'URL ảnh (phân tách bằng dấu phẩy)',
-              ),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: capCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Sức chứa tối đa',
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextField(
-                    controller: guideCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Hướng dẫn viên phụ trách',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 48,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  foregroundColor: AppColors.onPrimary,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-                onPressed: () async {
-                  await adminCtrl.updateTourDetails(
-                    tour: tour,
-                    newName: nameCtrl.text.trim().isEmpty
-                        ? tour.name
-                        : nameCtrl.text.trim(),
-                    newPrice: double.tryParse(priceCtrl.text) ?? tour.basePrice,
-                    newMaxCapacity:
-                        int.tryParse(capCtrl.text) ?? tour.maxCapacity,
-                    newGuideName: guideCtrl.text.trim().isEmpty
-                        ? tour.guideName
-                        : guideCtrl.text.trim(),
-                  );
-                  final destinationId = tour.destinationId;
-                  if (destinationId != null) {
-                    await adminCtrl.updateTicketPriceStock(
-                      destinationId: destinationId,
-                      adultPrice:
-                          double.tryParse(priceCtrl.text) ?? tour.basePrice,
-                      childPrice: double.tryParse(childPriceCtrl.text) ??
-                          tour.basePrice * 0.65,
-                      adultStock:
-                          int.tryParse(adultStockCtrl.text) ?? tour.maxCapacity,
-                      childStock:
-                          int.tryParse(childStockCtrl.text) ?? tour.maxCapacity,
-                    );
-                    final imageUrls = imageUrlsCtrl.text
-                        .split(',')
-                        .map((value) => value.trim())
-                        .where((value) => value.isNotEmpty)
-                        .toList(growable: false);
-                    if (imageUrls.isNotEmpty) {
-                      await adminCtrl.updateDestinationImages(
-                        destinationId: destinationId,
-                        imageUrls: imageUrls,
-                      );
-                    }
-                  }
-                  if (!mounted) return;
-                  Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      behavior: SnackBarBehavior.floating,
-                      backgroundColor: AppColors.secondary,
-                      content: Text(
-                        'Đã cập nhật thông tin tour "${nameCtrl.text}"!',
-                        style: GoogleFonts.beVietnamPro(fontSize: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: controller,
+                      textAlign: TextAlign.center,
+                      keyboardType: TextInputType.number,
+                      onChanged: (_) => setSheetState(() => errorText = null),
+                      decoration: InputDecoration(
+                        border: InputBorder.none,
+                        isDense: true,
+                        labelText: label,
+                        labelStyle: const TextStyle(fontSize: 11),
                       ),
                     ),
-                  );
-                },
-                child: Text(
-                  'Lưu Cấu Hình Tour',
-                  style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w700),
-                ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 28, minHeight: 28),
+                    onPressed: () {
+                      setSheetState(() {
+                        final base = currentTotal < minBooked
+                            ? minBooked
+                            : currentTotal;
+                        controller.text = '${base + 1}';
+                        errorText = null;
+                      });
+                    },
+                    icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                  ),
+                ],
               ),
+            );
+          }
+
+          return SingleChildScrollView(
+            padding: EdgeInsets.only(
+              left: 20,
+              right: 20,
+              top: 20,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
             ),
-          ],
-        ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Cập nhật Tour ${tour.tourCode}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.beVietnamPro(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Tên điểm đến / Hành trình',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: priceCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Giá vé Người lớn',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: buildCapacityStepper(
+                        label: 'Tổng suất ADULT',
+                        controller: adultStockCtrl,
+                        currentTotal: adultTotal,
+                        minBooked: booked.adultBooked,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'ADULT • Đang đặt: ${booked.adultBooked} • Còn trống: ${adultRemaining < 0 ? 0 : adultRemaining} • Tối thiểu: ${booked.adultBooked}',
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 11,
+                    color: adultTotal < booked.adultBooked
+                        ? AppColors.error
+                        : AppColors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: childPriceCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Giá vé Trẻ em',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: buildCapacityStepper(
+                        label: 'Tổng suất CHILD',
+                        controller: childStockCtrl,
+                        currentTotal: childTotal,
+                        minBooked: booked.childBooked,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'CHILD • Đang đặt: ${booked.childBooked} • Còn trống: ${childRemaining < 0 ? 0 : childRemaining} • Tối thiểu: ${booked.childBooked}',
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 11,
+                    color: childTotal < booked.childBooked
+                        ? AppColors.error
+                        : AppColors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Tổng sức chứa: ${(adultTotal < 0 ? 0 : adultTotal) + (childTotal < 0 ? 0 : childTotal)} suất • '
+                  'Đang giữ chỗ: ${booked.adultBooked + booked.childBooked} • '
+                  'Còn trống: ${(adultRemaining < 0 ? 0 : adultRemaining) + (childRemaining < 0 ? 0 : childRemaining)}',
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.secondary,
+                  ),
+                ),
+                if (errorText != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errorText!,
+                    style: GoogleFonts.beVietnamPro(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.error,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                TextField(
+                  controller: imageUrlsCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'URL ảnh (phân tách bằng dấu phẩy)',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: guideCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Hướng dẫn viên phụ trách',
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  height: 48,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: AppColors.onPrimary,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                    onPressed: isSaving
+                        ? null
+                        : () async {
+                            final adultPrice =
+                                double.tryParse(priceCtrl.text.trim());
+                            final childPrice =
+                                double.tryParse(childPriceCtrl.text.trim());
+                            final parsedAdultTotal =
+                                int.tryParse(adultStockCtrl.text.trim());
+                            final parsedChildTotal =
+                                int.tryParse(childStockCtrl.text.trim());
+
+                            if (adultPrice == null || adultPrice <= 0) {
+                              setSheetState(
+                                () => errorText =
+                                    'Giá vé Người lớn phải lớn hơn 0.',
+                              );
+                              return;
+                            }
+                            if (childPrice == null || childPrice < 0) {
+                              setSheetState(
+                                () => errorText = 'Giá vé Trẻ em không hợp lệ.',
+                              );
+                              return;
+                            }
+                            if (parsedAdultTotal == null ||
+                                parsedAdultTotal < booked.adultBooked) {
+                              setSheetState(
+                                () => errorText =
+                                    'Tổng suất ADULT không thể nhỏ hơn số khách đang đặt (${booked.adultBooked}).',
+                              );
+                              return;
+                            }
+                            if (parsedChildTotal == null ||
+                                parsedChildTotal < booked.childBooked) {
+                              setSheetState(
+                                () => errorText =
+                                    'Tổng suất CHILD không thể nhỏ hơn số khách đang đặt (${booked.childBooked}).',
+                              );
+                              return;
+                            }
+
+                            setSheetState(() {
+                              isSaving = true;
+                              errorText = null;
+                            });
+                            try {
+                              final destinationId = tour.destinationId;
+                              if (destinationId != null) {
+                                await adminCtrl.updateTicketPriceStock(
+                                  destinationId: destinationId,
+                                  adultPrice: adultPrice,
+                                  childPrice: childPrice,
+                                  adultStock: parsedAdultTotal,
+                                  childStock: parsedChildTotal,
+                                  treatInputsAsTotalCapacity: true,
+                                );
+                                final imageUrls = imageUrlsCtrl.text
+                                    .split(',')
+                                    .map((value) => value.trim())
+                                    .where((value) => value.isNotEmpty)
+                                    .toList(growable: false);
+                                if (imageUrls.isNotEmpty) {
+                                  await adminCtrl.updateDestinationImages(
+                                    destinationId: destinationId,
+                                    imageUrls: imageUrls,
+                                  );
+                                }
+                              }
+                              await adminCtrl.updateTourDetails(
+                                tour: tour,
+                                newName: nameCtrl.text.trim().isEmpty
+                                    ? tour.name
+                                    : nameCtrl.text.trim(),
+                                newPrice: adultPrice,
+                                newMaxCapacity:
+                                    parsedAdultTotal + parsedChildTotal,
+                                newBookedCount:
+                                    booked.adultBooked + booked.childBooked,
+                                newGuideName: guideCtrl.text.trim().isEmpty
+                                    ? tour.guideName
+                                    : guideCtrl.text.trim(),
+                              );
+                              if (!mounted) return;
+                              Navigator.pop(ctx);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  behavior: SnackBarBehavior.floating,
+                                  backgroundColor: AppColors.secondary,
+                                  content: Text(
+                                    'Đã cập nhật thông tin tour "${nameCtrl.text}"!',
+                                    style: GoogleFonts.beVietnamPro(fontSize: 12),
+                                  ),
+                                ),
+                              );
+                            } catch (error) {
+                              if (sheetCtx.mounted) {
+                                setSheetState(() {
+                                  isSaving = false;
+                                  errorText = error
+                                      .toString()
+                                      .replaceFirst('Bad state: ', '');
+                                });
+                              }
+                            }
+                          },
+                    child: Text(
+                      isSaving ? 'Đang lưu...' : 'Lưu Cấu Hình Tour',
+                      style: GoogleFonts.beVietnamPro(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -264,6 +474,7 @@ class _TourManagementViewState extends State<TourManagementView> {
     return Scaffold(
       backgroundColor: AppColors.surface,
       body: Stack(
+        fit: StackFit.expand,
         children: [
           SingleChildScrollView(
             padding: EdgeInsets.only(
@@ -332,12 +543,16 @@ class _TourManagementViewState extends State<TourManagementView> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  'Quản Lý Tour & Di Sản',
-                  style: GoogleFonts.beVietnamPro(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary,
+                Expanded(
+                  child: Text(
+                    'Quản Lý Tour & Di Sản',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.beVietnamPro(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primary,
+                    ),
                   ),
                 ),
                 Row(
@@ -663,14 +878,19 @@ class _TourManagementViewState extends State<TourManagementView> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    tour.discountProposal!,
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.onTertiaryFixed,
+                  Expanded(
+                    child: Text(
+                      tour.discountProposal!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.beVietnamPro(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.onTertiaryFixed,
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   GestureDetector(
                     onTap: () => adminCtrl.approveTourDiscountPrice(tour),
                     child: Text(

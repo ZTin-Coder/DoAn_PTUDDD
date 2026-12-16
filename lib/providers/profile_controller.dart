@@ -62,6 +62,7 @@ class ProfileController extends ChangeNotifier {
     final emailVerificationPending = await AuthService.instance.updateProfile(
       uid: uid,
       fullName: fullName.trim(),
+      title: title.trim(),
       phone: phone.trim(),
       email: email.trim(),
     );

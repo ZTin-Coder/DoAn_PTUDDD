@@ -55,6 +55,8 @@ class ReviewRepository {
           ..['legacyId'] = orderId
           ..['status'] = 'PENDING'
           ..['moderationNote'] = null
+          ..['aiNote'] = review.aiNote
+          ..['isRewarded'] = false
           ..['createdAt'] = FieldValue.serverTimestamp()
           ..['updatedAt'] = FieldValue.serverTimestamp();
         tx.set(ref, data);
@@ -79,6 +81,7 @@ class ReviewRepository {
         'tripType': review.tripType,
         'status': 'PENDING',
         'moderationNote': null,
+        'aiNote': review.aiNote,
         'revision': existing.revision + 1,
         'updatedAt': FieldValue.serverTimestamp(),
       });
