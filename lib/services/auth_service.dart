@@ -164,11 +164,27 @@ class AuthService {
     );
   }
 
+  String _googleSignInErrorMessage(GoogleSignInException error) {
+    if (error.code == GoogleSignInExceptionCode.canceled) {
+      return 'Bạn đã hủy đăng nhập Google.';
+    }
+    if (error.code == GoogleSignInExceptionCode.clientConfigurationError ||
+        error.code.name == 'providerConfigurationError') {
+      return 'Đăng nhập Google chưa được cấu hình đầy đủ. Hãy thêm SHA-1 của máy vào Firebase Console, bật nhà cung cấp Google trong Authentication và cập nhật lại android/app/google-services.json.';
+    }
+    final detail = (error.description ?? '').trim();
+    return detail.isNotEmpty
+        ? 'Đăng nhập Google thất bại: $detail'
+        : 'Đăng nhập Google thất bại (${error.code.name}).';
+  }
+
   String messageForError(Object error) {
     if (error is FirebaseAuthException) return _authError(error.code);
-    if (error is GoogleSignInException &&
-        error.code == GoogleSignInExceptionCode.canceled) {
-      return 'Bạn đã hủy xác minh Google.';
+    if (error is GoogleSignInException) {
+      if (error.code == GoogleSignInExceptionCode.canceled) {
+        return 'Bạn đã hủy xác minh Google.';
+      }
+      return _googleSignInErrorMessage(error);
     }
     if (error is ArgumentError) {
       return error.message?.toString() ?? error.toString();
@@ -197,6 +213,13 @@ class AuthService {
         return 'Tài khoản đã bị vô hiệu hóa.';
       case 'network-request-failed':
         return 'Không thể kết nối Firebase. Vui lòng kiểm tra mạng.';
+      case 'web-context-canceled':
+      case 'canceled':
+        return 'Bạn đã hủy đăng nhập Google.';
+      case 'operation-not-allowed':
+        return 'Đăng nhập Google chưa được bật trong Firebase Authentication.';
+      case 'account-exists-with-different-credential':
+        return 'Email này đã được đăng ký bằng phương thức đăng nhập khác.';
       default:
         return 'Không thể hoàn tất xác thực Firebase ($code).';
     }
@@ -212,16 +235,9 @@ class AuthService {
         user: user,
       );
     } on GoogleSignInException catch (error) {
-      if (error.code == GoogleSignInExceptionCode.canceled) {
-        return const AuthResult(
-          success: false,
-          message: 'Bạn đã hủy đăng nhập Google.',
-        );
-    }
-
       return AuthResult(
         success: false,
-        message: error.toString(),
+        message: _googleSignInErrorMessage(error),
       );
     } on FirebaseAuthException catch (error) {
       return AuthResult(

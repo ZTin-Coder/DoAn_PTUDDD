@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "887763100575-nb71jfoh00s105o45tmeai754co8d6ka.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.viet_du_ky",
+            "certificate_hash": "6297cf27617164faa59ade33f196c3c4bac738c7"
+          }
+        },
+        {
           "client_id": "887763100575-tmqceo6ua0v63b058a6dqnl37s6bjfgs.apps.googleusercontent.com",
           "client_type": 3
         }
