@@ -782,6 +782,8 @@ class _NotificationViewState extends State<NotificationView> {
                           children: [
                             _buildTripSummary(order),
                             const SizedBox(height: 22),
+                            _buildOrderStatusSection(order),
+                            const SizedBox(height: 22),
                             _buildDetailHeading(
                               'Thông tin du khách',
                               Icons.person_outline_rounded,
@@ -1013,6 +1015,52 @@ class _NotificationViewState extends State<NotificationView> {
           _buildOrderInfoRow('Hạng dịch vụ', order.cabinClass),
           const SizedBox(height: 10),
           _buildOrderInfoRow('Điểm đón', order.pickupPoint),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOrderStatusSection(OrderModel order) {
+    final status = order.status.trim().toUpperCase();
+    final statusLabel = switch (status) {
+      'PENDING' => 'Chờ duyệt',
+      'PAID' => 'Đã xuất vé',
+      'COMPLETED' => 'Đã hoàn thành',
+      'CANCELLED' => 'Đã hủy',
+      _ => status.isEmpty ? 'Chưa xác định' : status.replaceAll('_', ' '),
+    };
+    final subStatusLabel = switch (order.subStatus.trim().toUpperCase()) {
+      'CHECKED_IN' => 'Đã check-in',
+      'CANCEL_REQUESTED' => 'Đang chờ xử lý yêu cầu hủy',
+      'RESERVE_APPROVED' => 'Đã duyệt hủy, bảo lưu giá trị đơn',
+      _ => null,
+    };
+    final cancellationReason = order.cancelReason?.trim() ?? '';
+    final isCancelled = status == 'CANCELLED';
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildDetailHeading(
+            'Tình trạng vé',
+            Icons.receipt_long_outlined,
+          ),
+          const SizedBox(height: 12),
+          _buildOrderInfoRow('Trạng thái', statusLabel),
+          if (subStatusLabel != null) ...[
+            const SizedBox(height: 8),
+            _buildOrderInfoRow('Cập nhật', subStatusLabel),
+          ],
+          if (isCancelled && cancellationReason.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _buildOrderInfoRow('Lý do hủy', cancellationReason),
+          ],
         ],
       ),
     );
