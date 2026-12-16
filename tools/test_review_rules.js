@@ -41,10 +41,14 @@ async function main() {
     const ref = (db, id = 'order_101') => db.collection('reviews').doc(id);
     const payload = (orderId = 101, extra = {}) => ({
       legacyId: orderId, orderId, userId: 'alice', destinationId: 1,
+      userName: 'Alice', userAvatar: null, destinationName: 'Vịnh Hạ Long',
+      visitDate: '2026-12-16', reviewerLocation: 'Lữ khách Việt Du Ký',
+      badgeTag: 'Hành trình đã xác thực',
       rating: 4, comment: 'Chuyến đi rất đáng nhớ',
       sceneryRating: 4, serviceRating: 4, foodRating: 4, safetyRating: 5,
       tripType: 'Gia đình', imageUrl: '', status: 'PENDING',
-      moderationNote: null, helpfulCount: 0, replyCount: 0, replyContent: null,
+      moderationNote: null, aiNote: '[AI: Hợp lệ • 100%] Đánh giá hợp lệ.',
+      helpfulCount: 0, replyCount: 0, replyContent: null,
       isRewarded: false, revision: 0, moderationVersion: 0,
       createdAt: timestamp(), updatedAt: timestamp(), ...extra,
     });
@@ -70,7 +74,8 @@ async function main() {
       rating: 5, comment: 'Đã chỉnh sửa nội dung đánh giá',
       sceneryRating: 5, serviceRating: 4, foodRating: 4, safetyRating: 5,
       tripType: 'Gia đình', imageUrl: '', status: 'PENDING',
-      moderationNote: null, revision: 1, updatedAt: timestamp(), ...extra,
+      moderationNote: null, aiNote: '[AI: Hợp lệ • 99%] Nội dung đã chỉnh sửa.',
+      revision: 1, updatedAt: timestamp(), ...extra,
     });
 
     // Only the owner of a completed trip can submit, once per order.
@@ -87,6 +92,7 @@ async function main() {
     await assertFails(ref(alice).set(payload(101, { status: 'VISIBLE' })));
     await assertFails(ref(alice).set(payload(101, { helpfulCount: 999 })));
     await assertFails(ref(alice).set(payload(101, { isRewarded: true })));
+    await assertFails(ref(alice).set(payload(101, { aiNote: 'x'.repeat(501) })));
     await assertSucceeds(ref(alice).set(payload()));
     await assertFails(ref(alice).set(payload()));
     await assertFails(ref(publicDb).get());

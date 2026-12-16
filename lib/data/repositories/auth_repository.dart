@@ -322,30 +322,8 @@ class AuthRepository {
     return expected;
   }
 
-  UserModel _fromFirestore(String uid, Map<String, dynamic> data) {
-    final createdAt = data['createdAt'];
-    final updatedAt = data['updatedAt'];
-    return UserModel(
-      firebaseUid: uid,
-      email: (data['email'] ?? '') as String,
-      passwordHash: '',
-      fullName: (data['fullName'] ?? '') as String,
-      phone: data['phone'] as String?,
-      avatarPath: data['avatarUrl'] as String?,
-      role: (data['role'] ?? 'TRAVELER') as String,
-      status: (data['status'] ?? 'ACTIVE') as String,
-      createdAt:
-          createdAt is Timestamp ? createdAt.toDate().toIso8601String() : '',
-      updatedAt:
-          updatedAt is Timestamp ? updatedAt.toDate().toIso8601String() : '',
-      userCode: (data['userCode'] ?? '#VDK-001') as String,
-      title: (data['title'] ?? 'Hội viên Lữ Hành') as String,
-      memberTier: (data['memberTier'] ?? 'ĐỒNG') as String,
-      rewardPoints: (data['rewardPoints'] as num?)?.toInt() ?? 0,
-      walletBalance: (data['walletBalance'] as num?)?.toDouble() ?? 0,
-      subRole: (data['subRole'] ?? 'TRAVELER') as String,
-    );
-  }
+  UserModel _fromFirestore(String uid, Map<String, dynamic> data) =>
+      UserModel.fromFirestore(uid, data);
 
   Future<UserModel> loginWithGoogle() async {
   final result = await _signInWithGoogleCredentialOrProvider();

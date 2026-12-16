@@ -178,6 +178,20 @@ class AuthService {
     );
   }
 
+  String _googleSignInErrorMessage(GoogleSignInException error) {
+    if (error.code == GoogleSignInExceptionCode.canceled) {
+      return 'Bạn đã hủy đăng nhập Google.';
+    }
+    if (error.code == GoogleSignInExceptionCode.clientConfigurationError ||
+        error.code.name == 'providerConfigurationError') {
+      return 'Đăng nhập Google chưa được cấu hình đầy đủ. Hãy thêm SHA-1 của máy vào Firebase Console, bật nhà cung cấp Google trong Authentication và cập nhật lại android/app/google-services.json.';
+    }
+    final detail = (error.description ?? '').trim();
+    return detail.isNotEmpty
+        ? 'Đăng nhập Google thất bại: $detail'
+        : 'Đăng nhập Google thất bại (${error.code.name}).';
+  }
+
   String messageForError(Object error) {
     if (error is FirebaseAuthException) return _authError(error.code);
     if (error is GoogleSignInException) {

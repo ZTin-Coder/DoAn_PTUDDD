@@ -39,24 +39,27 @@ class ModerationResult {
       violationTypes.map(violationLabel).toList(growable: false);
 
   String toAdminModerationNote() {
+    final String note;
     if (isFallback) {
-      return '[AI: Chưa quét được] $reason';
+      note = '[AI: Chưa quét được] $reason';
+    } else {
+      final pct = (confidence * 100).round();
+      switch (status) {
+        case 'APPROVED':
+          note = '[AI: Hợp lệ • $pct%] $reason';
+        case 'REJECTED':
+          final tags = violationLabels.join(', ');
+          note = tags.isEmpty
+              ? '[AI: Vi phạm • $pct%] $reason'
+              : '[AI: Vi phạm ($tags) • $pct%] $reason';
+        default:
+          final tags = violationLabels.join(', ');
+          note = tags.isEmpty
+              ? '[AI: Cần xem xét • $pct%] $reason'
+              : '[AI: Cần xem xét ($tags) • $pct%] $reason';
+      }
     }
-    final pct = (confidence * 100).round();
-    switch (status) {
-      case 'APPROVED':
-        return '[AI: Hợp lệ • $pct%] $reason';
-      case 'REJECTED':
-        final tags = violationLabels.join(', ');
-        return tags.isEmpty
-            ? '[AI: Vi phạm • $pct%] $reason'
-            : '[AI: Vi phạm ($tags) • $pct%] $reason';
-      default:
-        final tags = violationLabels.join(', ');
-        return tags.isEmpty
-            ? '[AI: Cần xem xét • $pct%] $reason'
-            : '[AI: Cần xem xét ($tags) • $pct%] $reason';
-    }
+    return note.length <= 500 ? note : '${note.substring(0, 497)}...';
   }
 
   factory ModerationResult.fromJson(Map<String, dynamic> json) {
