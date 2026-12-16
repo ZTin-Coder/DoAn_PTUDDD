@@ -110,12 +110,26 @@ class DestinationController extends ChangeNotifier {
   }) async {
     await loadFormMetadata();
 
+    const regionCodes = {
+      'Miền Bắc': 'BAC',
+      'Miền Trung': 'TRUNG',
+      'Miền Nam': 'NAM',
+    };
+    final regionCode = regionCodes[regionLabel];
+    if (regionCode == null) {
+      throw ArgumentError.value(regionLabel, 'regionLabel');
+    }
+
     int provinceId = 1;
     final matchedProv = _provinces.where(
       (p) => p.name.toLowerCase() == provinceName.toLowerCase(),
     );
     if (matchedProv.isNotEmpty && matchedProv.first.provinceId != null) {
       provinceId = matchedProv.first.provinceId!;
+    } else {
+      provinceId = await _repository.createProvince(
+        ProvinceModel(name: provinceName, region: regionCode),
+      );
     }
 
     int categoryId = 1;
@@ -140,6 +154,8 @@ class DestinationController extends ChangeNotifier {
       summary: '$provinceName • $duration',
       description: description.trim(),
       address: '$provinceName, $regionLabel',
+      provinceName: provinceName,
+      region: regionCode,
       openingHours: '06:30 - 21:00',
       ticketPriceInfo: formattedPrice,
       latitude: latitude,

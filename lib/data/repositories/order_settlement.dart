@@ -195,6 +195,7 @@ class OrderSettlement {
         data['memberTier'] as String?,
         points,
       );
+      updates['lastRefundOrderId'] = ctx.orderId;
       notes.add('Đã hoàn ${ctx.pointsRefund} điểm Ký Sự.');
     }
     if (updates.isNotEmpty) {
