@@ -336,9 +336,10 @@ class _NotificationViewState extends State<NotificationView> {
           try {
             await notifCtrl.markAsRead(n.documentId!);
           } catch (error) {
-            if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Không thể đánh dấu đã đọc: $error')),
-            );
+            if (mounted)
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Không thể đánh dấu đã đọc: $error')),
+              );
             return;
           }
           if (!mounted) return;
@@ -829,6 +830,15 @@ class _NotificationViewState extends State<NotificationView> {
                               'Voucher',
                               order.voucherCode ?? 'Không sử dụng',
                             ),
+                            if (order.cabinSurcharge > 0) ...[
+                              const SizedBox(height: 10),
+                              _buildOrderInfoRow(
+                                'Phụ thu hạng cabin',
+                                AppFormatters.formatCurrency(
+                                  order.cabinSurcharge,
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 10),
                             _buildOrderInfoRow(
                               'Thuế',

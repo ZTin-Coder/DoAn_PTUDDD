@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:viet_du_ky/utils/app_constants.dart';
 
 class UserModel {
   final int? userId;
@@ -18,6 +19,7 @@ class UserModel {
   final int rewardPoints;
   final double walletBalance;
   final String subRole;
+  final bool isPrimaryAdmin;
 
   const UserModel({
     this.userId,
@@ -37,10 +39,17 @@ class UserModel {
     this.rewardPoints = 0,
     this.walletBalance = 1500000,
     this.subRole = 'TRAVELER',
+    this.isPrimaryAdmin = false,
   });
 
   bool get isAdmin => role.toUpperCase() == 'ADMIN';
   bool get isActive => status.toUpperCase() == 'ACTIVE';
+  bool get canBeDemotedFromAdmin => isAdmin && !isPrimaryAdmin;
+
+  static bool resolvePrimaryAdmin({required String email, Object? flag}) {
+    return flag == true ||
+        email.trim().toLowerCase() == AppConstants.primaryAdminEmail;
+  }
 
   static String _normalizeRole(Object? value) {
     return value is String && value.toUpperCase() == 'ADMIN'
@@ -49,10 +58,11 @@ class UserModel {
   }
 
   factory UserModel.fromMap(Map<String, dynamic> map) {
+    final email = (map['Email'] ?? '') as String;
     return UserModel(
       userId: map['UserID'] as int?,
       firebaseUid: map['FirebaseUID'] as String?,
-      email: (map['Email'] ?? '') as String,
+      email: email,
       passwordHash: (map['PasswordHash'] ?? '') as String,
       fullName: (map['FullName'] ?? '') as String,
       phone: map['Phone'] as String?,
@@ -67,6 +77,10 @@ class UserModel {
       rewardPoints: (map['RewardPoints'] as num?)?.toInt() ?? 0,
       walletBalance: (map['WalletBalance'] as num?)?.toDouble() ?? 1500000.0,
       subRole: (map['SubRole'] ?? 'TRAVELER') as String,
+      isPrimaryAdmin: resolvePrimaryAdmin(
+        email: email,
+        flag: map['IsPrimaryAdmin'],
+      ),
     );
   }
 
@@ -76,9 +90,10 @@ class UserModel {
   ) {
     final createdAt = data['createdAt'];
     final updatedAt = data['updatedAt'];
+    final email = (data['email'] ?? '') as String;
     return UserModel(
       firebaseUid: documentId,
-      email: (data['email'] ?? '') as String,
+      email: email,
       passwordHash: '',
       fullName: (data['fullName'] ?? '') as String,
       phone: data['phone'] as String?,
@@ -95,6 +110,10 @@ class UserModel {
       rewardPoints: (data['rewardPoints'] as num?)?.toInt() ?? 0,
       walletBalance: (data['walletBalance'] as num?)?.toDouble() ?? 0,
       subRole: (data['subRole'] ?? 'TRAVELER') as String,
+      isPrimaryAdmin: resolvePrimaryAdmin(
+        email: email,
+        flag: data['isPrimaryAdmin'],
+      ),
     );
   }
 
@@ -155,6 +174,7 @@ class UserModel {
     int? rewardPoints,
     double? walletBalance,
     String? subRole,
+    bool? isPrimaryAdmin,
   }) {
     return UserModel(
       userId: userId ?? this.userId,
@@ -174,6 +194,7 @@ class UserModel {
       rewardPoints: rewardPoints ?? this.rewardPoints,
       walletBalance: walletBalance ?? this.walletBalance,
       subRole: subRole ?? this.subRole,
+      isPrimaryAdmin: isPrimaryAdmin ?? this.isPrimaryAdmin,
     );
   }
 }

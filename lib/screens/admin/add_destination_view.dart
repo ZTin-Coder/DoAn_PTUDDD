@@ -25,8 +25,12 @@ class _AddDestinationViewState extends State<AddDestinationView> {
   final TextEditingController _descController = TextEditingController();
   final TextEditingController _priceController =
       TextEditingController(text: '1850000');
-  final TextEditingController _capacityController =
-      TextEditingController(text: '30');
+  final TextEditingController _adultCapacityController =
+      TextEditingController(text: '20');
+  final TextEditingController _childPriceController =
+      TextEditingController(text: '1200000');
+  final TextEditingController _childCapacityController =
+      TextEditingController(text: '10');
   final TextEditingController _managerNameController =
       TextEditingController(text: 'Vũ Khánh An');
   final TextEditingController _managerEmailController =
@@ -117,7 +121,9 @@ class _AddDestinationViewState extends State<AddDestinationView> {
     _lngController.dispose();
     _descController.dispose();
     _priceController.dispose();
-    _capacityController.dispose();
+    _adultCapacityController.dispose();
+    _childPriceController.dispose();
+    _childCapacityController.dispose();
     _managerNameController.dispose();
     _managerEmailController.dispose();
     _idealMonthsController.dispose();
@@ -204,12 +210,52 @@ class _AddDestinationViewState extends State<AddDestinationView> {
       idealMonths.add(month);
     }
 
+    final adultPrice = double.tryParse(_priceController.text.trim());
+    final childPrice = double.tryParse(_childPriceController.text.trim());
+    final adultStock = int.tryParse(_adultCapacityController.text.trim());
+    final childStock = int.tryParse(_childCapacityController.text.trim());
+
+    if (adultPrice == null || adultPrice <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: AppColors.error,
+          content: Text('Giá vé Người lớn phải lớn hơn 0.'),
+        ),
+      );
+      return;
+    }
+    if (childPrice == null || childPrice < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: AppColors.error,
+          content: Text('Giá vé Trẻ em không hợp lệ.'),
+        ),
+      );
+      return;
+    }
+    if (adultStock == null || adultStock <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: AppColors.error,
+          content: Text('Số suất Người lớn phải lớn hơn 0.'),
+        ),
+      );
+      return;
+    }
+    if (childStock == null || childStock < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: AppColors.error,
+          content: Text('Số suất Trẻ em không được âm.'),
+        ),
+      );
+      return;
+    }
+
     setState(() => _isSaving = true);
     try {
       final lat = double.tryParse(_latController.text.trim()) ?? 20.9101;
       final lng = double.tryParse(_lngController.text.trim()) ?? 107.1839;
-      final price = double.tryParse(_priceController.text.trim()) ?? 1850000;
-      final capacity = int.tryParse(_capacityController.text.trim()) ?? 30;
 
       final desc = _descController.text.trim().isEmpty
           ? 'Hành trình khám phá di sản ${_nameController.text.trim()} tại $_selectedProvince với dịch vụ hướng dẫn viên chuyên nghiệp và trải nghiệm văn hóa bản địa đặc sắc.'
@@ -227,8 +273,11 @@ class _AddDestinationViewState extends State<AddDestinationView> {
         galleryPaths: _galleryUrls,
         selectedBadges: _selectedBadges.toList(),
         duration: _selectedDuration,
-        basePrice: price,
-        maxCapacity: capacity,
+        basePrice: adultPrice,
+        childPrice: childPrice,
+        maxCapacity: adultStock + childStock,
+        adultStock: adultStock,
+        childStock: childStock,
         experienceTags: _selectedHighlights.toList(),
         managerName: _managerNameController.text.trim(),
         managerEmail: _managerEmailController.text.trim(),
@@ -401,9 +450,19 @@ class _AddDestinationViewState extends State<AddDestinationView> {
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             initialValue: _selectedCategory,
+            isExpanded: true,
             decoration: const InputDecoration(labelText: 'Phân loại di sản'),
             items: _categoryChoices
-                .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                .map(
+                  (c) => DropdownMenuItem(
+                    value: c,
+                    child: Text(
+                      c,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                )
                 .toList(),
             onChanged: (val) {
               if (val != null) setState(() => _selectedCategory = val);
@@ -415,9 +474,19 @@ class _AddDestinationViewState extends State<AddDestinationView> {
               Expanded(
                 child: DropdownButtonFormField<String>(
                   initialValue: _selectedProvince,
+                  isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Tỉnh / Thành'),
                   items: _provinceChoices
-                      .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                      .map(
+                        (p) => DropdownMenuItem(
+                          value: p,
+                          child: Text(
+                            p,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
                       .toList(),
                   onChanged: (val) {
                     if (val != null) {
@@ -442,6 +511,8 @@ class _AddDestinationViewState extends State<AddDestinationView> {
                   ),
                   child: Text(
                     'Vùng: $_selectedRegion',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.beVietnamPro(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
@@ -516,17 +587,29 @@ class _AddDestinationViewState extends State<AddDestinationView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                '2. Ảnh bìa & Thư viện hình ảnh',
-                style: GoogleFonts.beVietnamPro(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.primary,
+              Expanded(
+                child: Text(
+                  '2. Ảnh bìa & Thư viện hình ảnh',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                ),
                 onPressed: _pickCoverImage,
                 icon: const Icon(
                   Icons.photo_library_outlined,
@@ -578,17 +661,41 @@ class _AddDestinationViewState extends State<AddDestinationView> {
                     ),
                   ),
                 ),
-                ..._galleryUrls.map(
-                  (url) => Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: AppNetworkImage(
-                      imageUrl: url,
-                      width: 68,
-                      height: 68,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                ),
+                ...List.generate(_galleryUrls.length, (idx) {
+                  return Stack(
+                    children: [
+                      Container(
+                        margin: const EdgeInsets.only(right: 8),
+                        child: AppNetworkImage(
+                          imageUrl: _galleryUrls[idx],
+                          width: 68,
+                          height: 68,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      Positioned(
+                        top: 3,
+                        right: 11,
+                        child: GestureDetector(
+                          onTap: () =>
+                              setState(() => _galleryUrls.removeAt(idx)),
+                          child: Container(
+                            padding: const EdgeInsets.all(2),
+                            decoration: const BoxDecoration(
+                              color: Colors.black54,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.close_rounded,
+                              size: 14,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                }),
               ],
             ),
           ),
@@ -618,16 +725,35 @@ class _AddDestinationViewState extends State<AddDestinationView> {
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             initialValue: _selectedDuration,
+            isExpanded: true,
             decoration:
                 const InputDecoration(labelText: 'Thời lượng lịch trình'),
             items: _durationChoices
-                .map((d) => DropdownMenuItem(value: d, child: Text(d)))
+                .map(
+                  (d) => DropdownMenuItem(
+                    value: d,
+                    child: Text(
+                      d,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                )
                 .toList(),
             onChanged: (val) {
               if (val != null) setState(() => _selectedDuration = val);
             },
           ),
           const SizedBox(height: 12),
+          Text(
+            'Vé Người lớn',
+            style: GoogleFonts.beVietnamPro(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: AppColors.onSurface,
+            ),
+          ),
+          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
@@ -642,14 +768,79 @@ class _AddDestinationViewState extends State<AddDestinationView> {
               const SizedBox(width: 10),
               Expanded(
                 child: TextField(
-                  controller: _capacityController,
+                  controller: _adultCapacityController,
                   keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() {}),
                   decoration: const InputDecoration(
-                    labelText: 'Số khách tối đa',
+                    labelText: 'Số suất Người lớn',
                   ),
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Vé Trẻ em',
+            style: GoogleFonts.beVietnamPro(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: AppColors.onSurface,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _childPriceController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Giá vé Trẻ em (VNĐ)',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _childCapacityController,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    labelText: 'Số suất Trẻ em',
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Builder(
+            builder: (_) {
+              final adultCap =
+                  int.tryParse(_adultCapacityController.text.trim()) ?? 0;
+              final childCap =
+                  int.tryParse(_childCapacityController.text.trim()) ?? 0;
+              return Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.secondaryContainer.withValues(alpha: 0.4),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  'Tổng sức chứa: ${adultCap + childCap} suất ($adultCap Người lớn • $childCap Trẻ em)',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.onSecondaryContainer,
+                  ),
+                ),
+              );
+            },
           ),
         ],
       ),

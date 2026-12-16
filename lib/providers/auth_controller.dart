@@ -1,3 +1,4 @@
+import 'package:viet_du_ky/providers/admin_controller.dart';
 import 'package:viet_du_ky/providers/booking_controller.dart';
 import 'package:flutter/foundation.dart';
 import 'package:viet_du_ky/models/user_model.dart';
@@ -192,6 +193,7 @@ class AuthController extends ChangeNotifier {
 
   Future<void> logout() async {
     await AuthService.instance.clearSession();
+    await AdminController.instance.cancelRealtime();
     await HomeController.instance.cancelRealtime();
     await FavoriteController.instance.cancelRealtime();
     await ReviewController.instance.cancelRealtime();

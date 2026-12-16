@@ -96,7 +96,10 @@ class DestinationController extends ChangeNotifier {
     required List<String> selectedBadges,
     required String duration,
     required double basePrice,
+    double? childPrice,
     required int maxCapacity,
+    int? adultStock,
+    int? childStock,
     required List<String> experienceTags,
     required String managerName,
     required String managerEmail,
@@ -126,6 +129,9 @@ class DestinationController extends ChangeNotifier {
     final now = DateTime.now().toIso8601String();
     final codeSuffix = (DateTime.now().millisecondsSinceEpoch % 90 + 10);
     final formattedPrice = 'Từ ${(basePrice / 1000).round()}.000₫';
+    final effectiveCapacity = (adultStock != null || childStock != null)
+        ? ((adultStock ?? 0) + (childStock ?? 0))
+        : maxCapacity;
 
     final newDest = DestinationModel(
       provinceId: provinceId,
@@ -151,7 +157,7 @@ class DestinationController extends ChangeNotifier {
       badges: selectedBadges.join(','),
       highlights: experienceTags.join(','),
       travelStyles: 'Thiên nhiên hoang sơ,Văn hóa tâm linh',
-      maxCapacity: maxCapacity,
+      maxCapacity: effectiveCapacity,
       bookedCount: 0,
       guideName: 'Quân HDV',
       managerName: managerName,
@@ -166,6 +172,9 @@ class DestinationController extends ChangeNotifier {
     final id = await _repository.createDestination(
       destination: newDest,
       galleryPaths: allMedia,
+      childPrice: childPrice,
+      adultStock: adultStock,
+      childStock: childStock,
       includeAdminMetadata: AuthController.instance.isAdmin,
     );
 

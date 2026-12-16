@@ -3,6 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:viet_du_ky/data/repositories/destination_repository.dart';
 import 'package:viet_du_ky/models/destination_model.dart';
+import 'package:viet_du_ky/services/destination_search_filter.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 
 class SearchDestinationController extends ChangeNotifier {
@@ -17,11 +18,13 @@ class SearchDestinationController extends ChangeNotifier {
     'Đà Lạt săn mây',
     'Đảo Phú Quốc',
   ];
-  String _selectedRegion = 'BAC'; // 'BAC' | 'TRUNG' | 'NAM' | 'ALL'
-  final Set<String> _selectedStyles = {'Thiên nhiên hoang sơ'};
-  double _maxBudget = 4500000;
-  String _selectedDuration = '3 ngày 2 đêm';
+  String _selectedRegion = 'ALL'; // 'BAC' | 'TRUNG' | 'NAM' | 'ALL'
+  final Set<String> _selectedStyles = {};
+  double _maxBudget = 10000000;
+  String _selectedDuration = '';
+  List<DestinationModel> _allDestinations = [];
   List<DestinationModel> _searchResults = [];
+  bool _hasLoadedCatalog = false;
   bool _isLoading = false;
   String? _errorMessage;
 
@@ -43,12 +46,12 @@ class SearchDestinationController extends ChangeNotifier {
     if (saved != null) {
       _recentSearches = saved;
     }
-    await executeSearch();
+    await executeSearch(forceReload: true);
   }
 
   void setKeyword(String value) {
     _keyword = value;
-    executeSearch();
+    _applyLocalFiltersOrFetch();
   }
 
   Future<void> addRecentSearch(String term) async {
@@ -77,7 +80,7 @@ class SearchDestinationController extends ChangeNotifier {
     } else {
       _selectedRegion = regionCode;
     }
-    executeSearch();
+    _applyLocalFiltersOrFetch();
   }
 
   void toggleTravelStyle(String style) {
@@ -86,12 +89,12 @@ class SearchDestinationController extends ChangeNotifier {
     } else {
       _selectedStyles.add(style);
     }
-    executeSearch();
+    _applyLocalFiltersOrFetch();
   }
 
   void setMaxBudget(double value) {
     _maxBudget = value;
-    executeSearch();
+    _applyLocalFiltersOrFetch();
   }
 
   void selectDuration(String duration) {
@@ -100,7 +103,7 @@ class SearchDestinationController extends ChangeNotifier {
     } else {
       _selectedDuration = duration;
     }
-    executeSearch();
+    _applyLocalFiltersOrFetch();
   }
 
   void resetAllFilters() {
@@ -109,30 +112,50 @@ class SearchDestinationController extends ChangeNotifier {
     _selectedStyles.clear();
     _maxBudget = 10000000;
     _selectedDuration = '';
-    executeSearch();
+    _applyLocalFiltersOrFetch();
   }
 
-  Future<void> executeSearch() async {
+  void _applyLocalFilters() {
+    _searchResults = DestinationSearchFilter.filter(
+      _allDestinations,
+      keyword: _keyword,
+      region: _selectedRegion == 'ALL' ? null : _selectedRegion,
+      maxPrice: _maxBudget,
+      duration: _selectedDuration.isEmpty ? null : _selectedDuration,
+      travelStyles: _selectedStyles.toList(),
+    );
+    notifyListeners();
+  }
+
+  void _applyLocalFiltersOrFetch() {
+    if (_hasLoadedCatalog) {
+      _applyLocalFilters();
+    } else {
+      executeSearch(forceReload: true);
+    }
+  }
+
+  Future<void> executeSearch({bool forceReload = false}) async {
+    if (_hasLoadedCatalog && !forceReload) {
+      _applyLocalFilters();
+      return;
+    }
+
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
-      var list = await _repository.getDestinations(
+      _allDestinations = await _repository.getDestinations();
+      _hasLoadedCatalog = true;
+      _searchResults = DestinationSearchFilter.filter(
+        _allDestinations,
         keyword: _keyword,
         region: _selectedRegion == 'ALL' ? null : _selectedRegion,
         maxPrice: _maxBudget,
         duration: _selectedDuration.isEmpty ? null : _selectedDuration,
         travelStyles: _selectedStyles.toList(),
       );
-
-      if (list.isEmpty) {
-        list = await _repository.getDestinations(
-          keyword: _keyword,
-          maxPrice: _maxBudget,
-        );
-      }
-      _searchResults = list;
     } on FirebaseException catch (error) {
       _errorMessage = error.code == 'unavailable'
           ? 'Không thể kết nối Firebase. Vui lòng kiểm tra mạng.'

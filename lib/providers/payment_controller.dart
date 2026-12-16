@@ -1,8 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:viet_du_ky/data/repositories/voucher_repository.dart';
 import 'package:viet_du_ky/models/order_model.dart';
+import 'package:viet_du_ky/models/voucher_model.dart';
 import 'package:viet_du_ky/models/wallet_transaction_model.dart';
 import 'package:viet_du_ky/services/booking_service.dart';
+import 'package:viet_du_ky/services/loyalty_service.dart';
+import 'package:viet_du_ky/utils/app_formatters.dart';
 import 'package:viet_du_ky/providers/auth_controller.dart';
 import 'package:viet_du_ky/providers/booking_controller.dart';
 import 'package:viet_du_ky/providers/home_controller.dart';
@@ -20,49 +23,80 @@ class PaymentController extends ChangeNotifier {
   String? _errorMessage;
   int? _pendingOrderId;
   final VoucherRepository _voucherRepository = VoucherRepository();
-  final Map<String, int> _voucherDiscounts = {};
+  final Map<String, VoucherModel> _activeVouchers = {};
 
   String? get appliedVoucherCode => _appliedVoucherCode;
-  bool get useRewardPoints => _useRewardPoints;
+  VoucherModel? get appliedVoucher =>
+      _appliedVoucherCode == null ? null : _activeVouchers[_appliedVoucherCode];
+  List<VoucherModel> get availableVouchers =>
+      _activeVouchers.values.toList(growable: false);
+  bool get useRewardPoints =>
+      _useRewardPoints &&
+      LoyaltyService.canRedeem(
+        AuthController.instance.currentUser?.rewardPoints ?? 0,
+      );
   String get selectedPaymentMethod => _selectedPaymentMethod;
   bool get isProcessing => _isProcessing;
   String? get errorMessage => _errorMessage;
 
   PriceCalculationResult get currentBreakdown {
-    return BookingController.instance.getEstimatedPrice(
-      voucherCode: _appliedVoucherCode,
-      useRewardPoints: _useRewardPoints,
+    final base = BookingController.instance.getEstimatedPrice(
+      useRewardPoints: useRewardPoints,
       paymentMethod: _selectedPaymentMethod,
-      voucherDiscountOverride: _appliedVoucherCode == null
-          ? null
-          : _voucherDiscounts[_appliedVoucherCode],
+    );
+    final voucher = appliedVoucher;
+    if (voucher == null ||
+        !voucher.isUsable() ||
+        !voucher.meetsMinOrder(base.grossTotalWithTax)) {
+      return base;
+    }
+    return BookingController.instance.getEstimatedPrice(
+      voucherCode: voucher.code,
+      useRewardPoints: useRewardPoints,
+      paymentMethod: _selectedPaymentMethod,
+      voucherDiscountOverride: voucher.calculateDiscount(base.grossTotalWithTax),
     );
   }
 
   bool applyVoucher(String code) {
     final normalized = code.trim().toUpperCase();
-    if (_voucherDiscounts.containsKey(normalized)) {
-      _appliedVoucherCode = normalized;
-      _errorMessage = null;
+    final voucher = _activeVouchers[normalized];
+    if (voucher == null || !voucher.isUsable()) {
+      _errorMessage = 'Mã ưu đãi "$code" không hợp lệ hoặc đã hết hạn.';
       notifyListeners();
-      return true;
+      return false;
     }
 
-    _errorMessage = 'Mã ưu đãi "$code" không hợp lệ hoặc đã hết hạn.';
+    final grossTotal = BookingController.instance
+        .getEstimatedPrice(
+          useRewardPoints: useRewardPoints,
+          paymentMethod: _selectedPaymentMethod,
+        )
+        .grossTotalWithTax;
+    if (!voucher.meetsMinOrder(grossTotal)) {
+      _errorMessage =
+          'Đơn tối thiểu ${AppFormatters.formatCurrency(voucher.minOrderAmount)} '
+          '(đã gồm VAT) mới áp dụng được mã ${voucher.code}.';
+      notifyListeners();
+      return false;
+    }
+
+    _appliedVoucherCode = normalized;
+    _errorMessage = null;
     notifyListeners();
-    return false;
+    return true;
   }
 
   Future<void> loadVouchers() async {
     final vouchers = await _voucherRepository.getActiveVouchers();
-    _voucherDiscounts
+    _activeVouchers
       ..clear()
       ..addAll({
-        for (final voucher in vouchers)
-          voucher.code.toUpperCase(): voucher.discountAmount,
+        for (final voucher in vouchers) voucher.code.toUpperCase(): voucher,
       });
+    final current = appliedVoucher;
     if (_appliedVoucherCode != null &&
-        !_voucherDiscounts.containsKey(_appliedVoucherCode)) {
+        (current == null || !current.isUsable())) {
       _appliedVoucherCode = null;
     }
     notifyListeners();
@@ -74,9 +108,16 @@ class PaymentController extends ChangeNotifier {
   }
 
   void toggleRewardPoints(bool enabled) {
-    _useRewardPoints = false;
-    _errorMessage =
-        enabled ? 'Sử dụng điểm thưởng tạm thời bị vô hiệu hóa.' : null;
+    final points = AuthController.instance.currentUser?.rewardPoints ?? 0;
+    if (enabled && !LoyaltyService.canRedeem(points)) {
+      _useRewardPoints = false;
+      _errorMessage =
+          'Cần tối thiểu ${LoyaltyService.redeemPoints} điểm để đổi '
+          '(bạn đang có $points điểm).';
+    } else {
+      _useRewardPoints = enabled;
+      _errorMessage = null;
+    }
     notifyListeners();
   }
 
@@ -103,6 +144,31 @@ class PaymentController extends ChangeNotifier {
         throw StateError('Không có địa danh để đặt vé.');
       }
 
+      final voucher = appliedVoucher;
+      final grossTotal = bookingCtrl
+          .getEstimatedPrice(
+            useRewardPoints: useRewardPoints,
+            paymentMethod: _selectedPaymentMethod,
+          )
+          .grossTotalWithTax;
+      String? effectiveVoucherCode;
+      int effectiveVoucherDiscount = 0;
+      if (_appliedVoucherCode != null) {
+        if (voucher == null || !voucher.isUsable()) {
+          _appliedVoucherCode = null;
+          throw StateError('Mã ưu đãi đã hết hạn hoặc không còn hiệu lực.');
+        }
+        if (!voucher.meetsMinOrder(grossTotal)) {
+          _appliedVoucherCode = null;
+          throw StateError(
+            'Đơn tối thiểu ${AppFormatters.formatCurrency(voucher.minOrderAmount)} '
+            '(đã gồm VAT) mới áp dụng được mã ${voucher.code}.',
+          );
+        }
+        effectiveVoucherCode = voucher.code;
+        effectiveVoucherDiscount = voucher.calculateDiscount(grossTotal);
+      }
+
       _pendingOrderId ??= DateTime.now().microsecondsSinceEpoch;
       final createdOrder = await BookingService.instance.submitBooking(
         requestId: _pendingOrderId!,
@@ -118,12 +184,10 @@ class PaymentController extends ChangeNotifier {
         contactPhone: bookingCtrl.contactPhone,
         contactEmail: bookingCtrl.contactEmail,
         specialRequest: bookingCtrl.specialRequest,
-        voucherCode: _appliedVoucherCode,
-        useRewardPoints: _useRewardPoints,
+        voucherCode: effectiveVoucherCode,
+        useRewardPoints: useRewardPoints,
         paymentMethod: _selectedPaymentMethod,
-        voucherDiscountOverride: _appliedVoucherCode == null
-            ? 0
-            : _voucherDiscounts[_appliedVoucherCode] ?? 0,
+        voucherDiscountOverride: effectiveVoucherDiscount,
         sourceAccount: sourceAccount,
       );
 
@@ -137,9 +201,13 @@ class PaymentController extends ChangeNotifier {
       ]);
 
       _pendingOrderId = null;
+      _useRewardPoints = false;
       return createdOrder;
     } catch (e) {
-      final message = e.toString().replaceFirst('Exception: ', '');
+      final message = e
+          .toString()
+          .replaceFirst('Exception: ', '')
+          .replaceFirst('Bad state: ', '');
       if (appliedVoucherCode != null &&
           (message.contains('voucher') ||
               message.contains('Voucher') ||

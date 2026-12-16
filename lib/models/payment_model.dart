@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 class PaymentModel {
+  static const String methodCash = 'CASH';
+
   final int? paymentId;
   final int orderId;
   final String? firebaseUid;
@@ -21,10 +23,17 @@ class PaymentModel {
     this.paymentDate,
   });
 
-  String get displayMethodName {
-    switch (paymentMethod.toUpperCase()) {
-      case 'CASH':
+  String get displayMethodName => labelForMethod(paymentMethod);
+
+  static String labelForMethod(String? method) {
+    final value = (method ?? '').trim();
+    switch (value.toUpperCase()) {
+      case 'WALLET':
         return 'Ví Du Ký Pay';
+      case 'CASH':
+        return 'Tiền mặt khi khởi hành';
+      case 'DEMO':
+        return 'Thanh toán mô phỏng';
       case 'VNPAY':
         return 'VNPAY-QR / Thẻ ATM';
       case 'CREDIT_CARD':
@@ -36,7 +45,24 @@ class PaymentModel {
       case 'BANK_CARD':
         return 'Thẻ ngân hàng / Thẻ quốc tế';
       default:
-        return paymentMethod;
+        return value.isEmpty ? 'Chưa xác định' : value;
+    }
+  }
+
+  static String labelForStatus(String? status) {
+    switch ((status ?? '').toUpperCase()) {
+      case 'SUCCESS':
+        return 'Đã thanh toán';
+      case 'REFUNDED':
+        return 'Đã hoàn tiền';
+      case 'PENDING':
+        return 'Chờ thanh toán';
+      case 'CANCELLED':
+        return 'Đã hủy (không thu tiền)';
+      case 'FAILED':
+        return 'Thất bại';
+      default:
+        return 'Chưa xác định';
     }
   }
 

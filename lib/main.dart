@@ -263,7 +263,10 @@ class VietDuKyApp extends StatelessWidget {
         return _buildPageRoute(const ProfileView(), settings);
       case AppRoutes.myTours:
         return _buildPageRoute(
-          MyToursView(initialHistory: settings.arguments == 'history'),
+          MyToursView(
+            initialHistory: settings.arguments == 'history',
+            initialSaved: settings.arguments == 'saved',
+          ),
           settings,
         );
       case AppRoutes.bookingDetail:

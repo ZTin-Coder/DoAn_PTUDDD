@@ -8,6 +8,7 @@ import 'package:viet_du_ky/providers/wallet_controller.dart';
 import 'package:viet_du_ky/models/user_model.dart';
 import 'package:viet_du_ky/screens/user/security_settings_view.dart';
 import 'package:viet_du_ky/screens/wallet/wallet_top_up_sheet.dart';
+import 'package:viet_du_ky/services/loyalty_service.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
@@ -391,7 +392,7 @@ class _ProfileViewState extends State<ProfileView> {
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        'HỘI VIÊN ${user.memberTier}',
+                        'HỘI VIÊN ${LoyaltyService.resolveTier(user.memberTier, user.rewardPoints)}',
                         style: GoogleFonts.beVietnamPro(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
@@ -550,41 +551,43 @@ class _ProfileViewState extends State<ProfileView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.workspace_premium_rounded,
-                    size: 20,
+              const Icon(
+                Icons.workspace_premium_rounded,
+                size: 20,
+                color: AppColors.tertiaryFixed,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Ký Sự Ngọc Bích • Hạng ${LoyaltyService.resolveTier(user.memberTier, user.rewardPoints)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
                     color: AppColors.tertiaryFixed,
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    'Ký Sự Ngọc Bích • Hạng ${user.memberTier}',
-                    style: GoogleFonts.beVietnamPro(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.tertiaryFixed,
-                    ),
-                  ),
-                ],
-              ),
-              Text(
-                '${AppFormatters.formatNumber(user.rewardPoints)} điểm',
-                style: GoogleFonts.beVietnamPro(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${AppFormatters.formatNumber(user.rewardPoints)} điểm',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.beVietnamPro(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            ),
           ),
           const SizedBox(height: 10),
           ClipRRect(
             borderRadius: BorderRadius.circular(999),
             child: LinearProgressIndicator(
-              value: (user.rewardPoints / 2000).clamp(0.1, 1.0),
+              value: LoyaltyService.tierProgress(user.rewardPoints),
               minHeight: 6,
               backgroundColor: Colors.white.withOpacity(0.18),
               valueColor: const AlwaysStoppedAnimation<Color>(
@@ -594,7 +597,10 @@ class _ProfileViewState extends State<ProfileView> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Tích thêm ${(2000 - user.rewardPoints).clamp(0, 2000)} điểm để thăng hạng Bạch Kim & miễn phí nâng hạng Cabin.',
+            LoyaltyService.pointsToNextTier(user.rewardPoints) == null
+                ? 'Bạn đang ở hạng cao nhất - Bạch Kim. Cảm ơn bạn đã đồng hành cùng Việt Du Ký!'
+                : 'Tích thêm ${LoyaltyService.pointsToNextTier(user.rewardPoints)} điểm để thăng hạng tiếp theo. '
+                    '${LoyaltyService.redeemPoints} điểm = -${AppFormatters.formatCurrency(LoyaltyService.redeemDiscountAmount)} khi đặt tour.',
             style: GoogleFonts.beVietnamPro(
               fontSize: 11,
               color: AppColors.primaryFixed,
@@ -620,6 +626,8 @@ class _ProfileViewState extends State<ProfileView> {
                     const SizedBox(height: 2),
                     Text(
                       AppFormatters.formatCurrency(user.walletBalance),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.beVietnamPro(
                         fontSize: 20,
                         fontWeight: FontWeight.w700,
@@ -717,8 +725,11 @@ class _ProfileViewState extends State<ProfileView> {
             icon: Icons.favorite_rounded,
             title: 'Điểm đến Di sản đã lưu',
             subtitle: 'Danh sách địa danh yêu thích của bạn',
-            onTap: () =>
-                Navigator.pushReplacementNamed(context, AppRoutes.myTours),
+            onTap: () => Navigator.pushReplacementNamed(
+              context,
+              AppRoutes.myTours,
+              arguments: 'saved',
+            ),
           ),
           _buildDivider(),
           _buildMenuTile(

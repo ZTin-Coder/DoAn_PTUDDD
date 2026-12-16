@@ -28,14 +28,16 @@ service cloud.firestore {
     // ==========================================
 
     function cabinSurchargeFor(cabinClass) {
-      return cabinClass == 'Royal Suite'
-          || cabinClass == 'Tổng Thống'
-        ? 650000
+      return !(cabinClass is string)
+        ? 0
         : (
-          cabinClass == 'Panorama'
-            || cabinClass == 'VIP'
-            ? 300000
-            : 0
+          cabinClass.matches('.*(Royal Suite|Tổng Thống).*')
+            ? 650000
+            : (
+              cabinClass.matches('.*(Panorama|VIP).*')
+                ? 300000
+                : 0
+            )
         );
     }
 
@@ -106,7 +108,7 @@ service cloud.firestore {
         && item.subTotal is int
         && item.subTotal == item.unitPrice * item.quantity
         && item.destinationId == request.resource.data.destinationId
-        && ticket.data.price + cabinSurcharge() == item.unitPrice
+        && ticket.data.price == item.unitPrice
         && afterTicket.data.stockQuantity ==
           ticket.data.stockQuantity - item.quantity
         && afterTicket.data.stockQuantity >= 0
@@ -150,7 +152,7 @@ service cloud.firestore {
         getAfter(/databases/$(database)/documents/tickets/$(detailId));
 
       return order != null
-        && order.data.status == 'PAID'
+        && order.data.status == 'PENDING'
         && order.data.paymentMode == 'DEMO'
         && order.data.inventoryReleased == false
         && order.data.userId == request.auth.uid
@@ -175,10 +177,7 @@ service cloud.firestore {
             && ticket.data.destinationId == order.data.destinationId
             && ticket.data.status == 'AVAILABLE'
             && ticket.data.ticketType == 'ADULT'
-            && ticket.data.price + cabinSurchargeFor(
-              order.data.cabinClass
-            )
-              == request.resource.data.unitPrice
+            && ticket.data.price == request.resource.data.unitPrice
             && request.resource.data.quantity == item0.quantity
             && request.resource.data.unitPrice == item0.unitPrice
             && request.resource.data.subTotal == item0.subTotal
@@ -360,7 +359,7 @@ function validCancelTicketMutation(orderId, ticketId) {
 
   return beforeOrder != null
     && afterOrder != null
-    && beforeOrder.data.status == 'PAID'
+    && beforeOrder.data.status in ['PENDING', 'PAID']
     && beforeOrder.data.inventoryReleased == false
     && afterOrder.data.status == 'CANCELLED'
     && afterOrder.data.inventoryReleased == true
@@ -389,7 +388,7 @@ function validNewTicketMutation(ticketId) {
       /databases/$(database)/documents/orders/$(orderId)
     ) == null
     && afterOrder.data.userId == request.auth.uid
-    && afterOrder.data.status == 'PAID'
+    && afterOrder.data.status == 'PENDING'
     && afterOrder.data.paymentMode == 'DEMO'
     && afterOrder.data.inventoryReleased == false
     && validStockDeltaFromDetail(orderId, ticketId, -1);
@@ -424,6 +423,77 @@ function validNewTicketMutation(ticketId) {
         && afterTx.data.status == 'SUCCESS'
         && request.resource.data.walletBalance is int
         && request.resource.data.walletBalance == currentBalance + tx.data.amount;
+    }
+
+    // Thanh toán đặt tour bằng Ví Du Ký Pay: trừ số dư trong CÙNG transaction
+    // với việc tạo đơn (PENDING) và giao dịch PAY<orderId>.
+    function validWalletPaymentDebit(uid, txId) {
+      let txPath = /databases/$(database)/documents/walletTransactions/$(txId);
+      let tx = getAfter(txPath).data;
+      let orderPath =
+        /databases/$(database)/documents/orders/$(string(tx.orderId));
+      let currentBalance =
+        'walletBalance' in resource.data && resource.data.walletBalance is number
+          ? resource.data.walletBalance
+          : 0;
+
+      return request.auth.uid == uid
+        && txId is string
+        && existsAfter(txPath)
+        && !exists(txPath)
+        && tx.userId == uid
+        && tx.type == 'PAYMENT'
+        && tx.status == 'SUCCESS'
+        && tx.mode == 'DEMO'
+        && tx.paymentMethod == 'WALLET'
+        && tx.amount is int
+        && tx.amount > 0
+        && tx.orderId is int
+        && txId == 'PAY' + string(tx.orderId)
+        && !exists(orderPath)
+        && existsAfter(orderPath)
+        && getAfter(orderPath).data.userId == uid
+        && getAfter(orderPath).data.paymentMethod == 'WALLET'
+        && getAfter(orderPath).data.status == 'PENDING'
+        && getAfter(orderPath).data.totalAmount == tx.amount
+        && request.resource.data.walletBalance is int
+        && request.resource.data.walletBalance >= 0
+        && request.resource.data.walletBalance == currentBalance - tx.amount;
+    }
+
+    // Hoàn tiền về Ví Du Ký Pay khi đơn WALLET bị hủy/từ chối (khách hoặc admin),
+    // mỗi đơn chỉ được hoàn đúng một lần (REFUND<orderId>).
+    function validWalletRefundCredit(uid, txId) {
+      let txPath = /databases/$(database)/documents/walletTransactions/$(txId);
+      let tx = getAfter(txPath).data;
+      let orderPath =
+        /databases/$(database)/documents/orders/$(string(tx.orderId));
+      let currentBalance =
+        'walletBalance' in resource.data && resource.data.walletBalance is number
+          ? resource.data.walletBalance
+          : 0;
+
+      return (request.auth.uid == uid || isAdmin())
+        && txId is string
+        && existsAfter(txPath)
+        && !exists(txPath)
+        && tx.userId == uid
+        && tx.type == 'REFUND'
+        && tx.status == 'SUCCESS'
+        && tx.mode == 'DEMO'
+        && tx.paymentMethod == 'WALLET'
+        && tx.amount is int
+        && tx.amount > 0
+        && tx.orderId is int
+        && txId == 'REFUND' + string(tx.orderId)
+        && get(orderPath).data.userId == uid
+        && get(orderPath).data.paymentMethod == 'WALLET'
+        && get(orderPath).data.status in ['PENDING', 'PAID']
+        && get(orderPath).data.totalAmount == tx.amount
+        && getAfter(orderPath).data.status == 'CANCELLED'
+        && getAfter(orderPath).data.inventoryReleased == true
+        && request.resource.data.walletBalance is int
+        && request.resource.data.walletBalance == currentBalance + tx.amount;
     }
 
     function validWalletBalanceIncrement(amount) {
@@ -499,6 +569,30 @@ function validNewTicketMutation(ticketId) {
         && request.resource.data.lastWalletTxId is string
         && validWalletTopUp(request.resource.data.lastWalletTxId);
 
+      // Trừ tiền Ví khi đặt tour bằng WALLET.
+      allow update: if signedIn()
+        && isActive()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'walletBalance',
+            'lastWalletTxId',
+            'updatedAt'
+          ])
+        && request.resource.data.lastWalletTxId is string
+        && validWalletPaymentDebit(uid, request.resource.data.lastWalletTxId);
+
+      // Hoàn tiền Ví khi hủy/từ chối đơn WALLET (khách hoặc admin).
+      allow update: if signedIn()
+        && isActive()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'walletBalance',
+            'lastWalletTxId',
+            'updatedAt'
+          ])
+        && request.resource.data.lastWalletTxId is string
+        && validWalletRefundCredit(uid, request.resource.data.lastWalletTxId);
+
       allow update: if isAdmin()
         && request.resource.data.status != 'CANCELLED'
         && (
@@ -518,6 +612,17 @@ function validNewTicketMutation(ticketId) {
             'status',
             'updatedAt'
           ]);
+
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'rewardPoints',
+            'memberTier',
+            'updatedAt'
+          ])
+        && request.resource.data.rewardPoints is int
+        && request.resource.data.rewardPoints >=
+          resource.data.get('rewardPoints', 0);
 
       allow delete: if false;
     }
@@ -886,7 +991,8 @@ function validNewTicketMutation(ticketId) {
           && request.resource.data.userId == request.auth.uid
           && request.resource.data.relatedOrderId is int
           && (
-            request.resource.data.relatedOrderStatus == 'PAID'
+            request.resource.data.relatedOrderStatus == 'PENDING'
+            || request.resource.data.relatedOrderStatus == 'PAID'
             || request.resource.data.relatedOrderStatus == 'CANCELLED'
           )
           && request.resource.data.relatedOrderItems is list
@@ -921,7 +1027,7 @@ function validCancelTransaction(orderId) {
     /databases/$(database)/documents/payments/$(orderId)
   );
 
-  return resource.data.status == 'PAID'
+  return resource.data.status in ['PENDING', 'PAID']
     && resource.data.inventoryReleased == false
     && request.resource.data.status == 'CANCELLED'
     && request.resource.data.inventoryReleased == true
@@ -934,12 +1040,21 @@ function validCancelTransaction(orderId) {
     && afterPayment != null
 
     && beforePayment.data.mode == 'DEMO'
-    && beforePayment.data.status == 'SUCCESS'
     && beforePayment.data.userId == resource.data.userId
     && beforePayment.data.amount == resource.data.totalAmount
     && string(beforePayment.data.orderId) == orderId
 
-    && afterPayment.data.status == 'REFUNDED'
+    && (
+      (
+        beforePayment.data.status == 'SUCCESS'
+        && afterPayment.data.status == 'REFUNDED'
+      )
+      || (
+        beforePayment.data.get('paymentMethod', '') == 'CASH'
+        && beforePayment.data.status == 'PENDING'
+        && afterPayment.data.status == 'CANCELLED'
+      )
+    )
     && afterPayment.data.diff(beforePayment.data)
       .affectedKeys().hasOnly([
         'status',
@@ -968,7 +1083,13 @@ function validBookingPayment(orderId) {
     && payment.data.orderId is int
     && string(payment.data.orderId) == orderId
     && payment.data.mode == 'DEMO'
-    && payment.data.status == 'SUCCESS'
+    && payment.data.get('paymentMethod', 'DEMO') ==
+      request.resource.data.get('paymentMethod', 'DEMO')
+    && (
+      payment.data.get('paymentMethod', 'DEMO') == 'CASH'
+        ? payment.data.status == 'PENDING'
+        : payment.data.status == 'SUCCESS'
+    )
     && payment.data.amount == request.resource.data.totalAmount;
 }
 
@@ -980,6 +1101,7 @@ function validPaymentOrder(orderId) {
     ? order.data.items[0].subTotal
     : order.data.items[0].subTotal
       + order.data.items[1].subTotal;
+  let surcharge = cabinSurchargeFor(order.data.get('cabinClass', ''));
   let code = order.data.voucherCode;
   let voucher = code == null || code == ''
     ? null
@@ -998,14 +1120,14 @@ function validPaymentOrder(orderId) {
     : null;
 
   return order != null
-    && order.data.status == 'PAID'
+    && order.data.status == 'PENDING'
     && detail0 != null
     && (
       order.data.items.size() == 1
       || detail1 != null
     )
     && order.data.userId == request.auth.uid
-    && order.data.status == 'PAID'
+    && order.data.status == 'PENDING'
     && order.data.totalAmount == request.resource.data.amount
     && order.data.totalAmount is int
     && order.data.totalAmount > 0
@@ -1013,8 +1135,9 @@ function validPaymentOrder(orderId) {
     && order.data.discountAmount is int
     && order.data.pointsUsed is int
     && order.data.pointsUsed == 0
-    && order.data.taxAmount * 100 >= subTotal * 8 - 50
-    && order.data.taxAmount * 100 <= subTotal * 8 + 50
+    && order.data.get('cabinSurcharge', 0) == surcharge
+    && order.data.taxAmount * 100 >= (subTotal + surcharge) * 8 - 50
+    && order.data.taxAmount * 100 <= (subTotal + surcharge) * 8 + 50
     && (
       (
         code == null
@@ -1030,7 +1153,7 @@ function validPaymentOrder(orderId) {
       )
     )
     && order.data.totalAmount ==
-      subTotal + order.data.taxAmount
+      subTotal + surcharge + order.data.taxAmount
         - order.data.discountAmount;
 }
 
@@ -1070,7 +1193,7 @@ match /orders/{orderId} {
   // Dat ve mot loai ve
   allow create: if isActive()
     && request.resource.data.userId == request.auth.uid
-    && request.resource.data.status == 'PAID'
+    && request.resource.data.status == 'PENDING'
     && request.resource.data.paymentMode == 'DEMO'
     && request.resource.data.items is list
     && request.resource.data.items.size() >= 1
@@ -1087,7 +1210,7 @@ match /orders/{orderId} {
   // Dat ve hai loai ve
   allow create: if isActive()
     && request.resource.data.userId == request.auth.uid
-    && request.resource.data.status == 'PAID'
+    && request.resource.data.status == 'PENDING'
     && request.resource.data.paymentMode == 'DEMO'
     && request.resource.data.items is list
     && request.resource.data.items.size() == 2
@@ -1124,6 +1247,19 @@ match /orders/{orderId} {
         'status',
         'subStatus',
         'cancellationReason',
+        'updatedAt'
+      ]);
+
+  // Admin complete (check-in hoàn tất & cộng điểm)
+  allow update: if isAdmin()
+    && resource.data.status == 'PAID'
+    && request.resource.data.status == 'COMPLETED'
+    && request.resource.data.diff(resource.data)
+      .affectedKeys().hasOnly([
+        'status',
+        'subStatus',
+        'completionPoints',
+        'completedAt',
         'updatedAt'
       ]);
 
@@ -1174,7 +1310,11 @@ match /orders/{orderId} {
       allow create: if isActive()
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.mode == 'DEMO'
-        && request.resource.data.status == 'SUCCESS'
+        && (
+          request.resource.data.get('paymentMethod', 'DEMO') == 'CASH'
+            ? request.resource.data.status == 'PENDING'
+            : request.resource.data.status == 'SUCCESS'
+        )
         && request.resource.data.orderId is int
         && paymentId == string(request.resource.data.orderId)
         && validPaymentOrder(request.resource.data.orderId)
@@ -1199,13 +1339,56 @@ match /orders/{orderId} {
           ])
         && get(
           /databases/$(database)/documents/orders/$(resource.data.orderId)
-        ).data.status == 'PAID'
+        ).data.status in ['PENDING', 'PAID']
         && getAfter(
           /databases/$(database)/documents/orders/$(resource.data.orderId)
         ).data.status == 'CANCELLED'
         && getAfter(
           /databases/$(database)/documents/orders/$(resource.data.orderId)
         ).data.inventoryReleased == true;
+
+      // Hủy đơn tiền mặt (khách hoặc admin): chưa thu tiền nên không hoàn.
+      allow update: if isActive()
+        && (
+          resource.data.userId == request.auth.uid
+          || isAdmin()
+        )
+        && resource.data.mode == 'DEMO'
+        && resource.data.get('paymentMethod', '') == 'CASH'
+        && resource.data.status == 'PENDING'
+        && request.resource.data.status == 'CANCELLED'
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'status',
+            'updatedAt'
+          ])
+        && get(
+          /databases/$(database)/documents/orders/$(resource.data.orderId)
+        ).data.status in ['PENDING', 'PAID']
+        && getAfter(
+          /databases/$(database)/documents/orders/$(resource.data.orderId)
+        ).data.status == 'CANCELLED'
+        && getAfter(
+          /databases/$(database)/documents/orders/$(resource.data.orderId)
+        ).data.inventoryReleased == true;
+
+      // Admin thu tiền mặt khi check-in hoàn tất đơn.
+      allow update: if isAdmin()
+        && resource.data.get('paymentMethod', '') == 'CASH'
+        && resource.data.status == 'PENDING'
+        && request.resource.data.status == 'SUCCESS'
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'status',
+            'paymentDate',
+            'updatedAt'
+          ])
+        && get(
+          /databases/$(database)/documents/orders/$(resource.data.orderId)
+        ).data.status == 'PAID'
+        && getAfter(
+          /databases/$(database)/documents/orders/$(resource.data.orderId)
+        ).data.status == 'COMPLETED';
 
       allow delete: if false;
     }
@@ -1237,6 +1420,66 @@ match /orders/{orderId} {
           request.resource.data.paymentMethod == 'BANK_QR'
           || request.resource.data.paymentMethod == 'BANK_CARD'
         );
+
+      // Giao dịch thanh toán bằng Ví, tạo cùng transaction với đơn PENDING.
+      allow create: if isActive()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.transactionCode == txId
+        && request.resource.data.type == 'PAYMENT'
+        && request.resource.data.status == 'SUCCESS'
+        && request.resource.data.mode == 'DEMO'
+        && request.resource.data.paymentMethod == 'WALLET'
+        && request.resource.data.amount is int
+        && request.resource.data.amount > 0
+        && request.resource.data.fee is int
+        && request.resource.data.fee == 0
+        && request.resource.data.orderId is int
+        && txId == 'PAY' + string(request.resource.data.orderId)
+        && !exists(
+          /databases/$(database)/documents/orders/$(string(request.resource.data.orderId))
+        )
+        && existsAfter(
+          /databases/$(database)/documents/orders/$(string(request.resource.data.orderId))
+        )
+        && getAfter(
+          /databases/$(database)/documents/orders/$(string(request.resource.data.orderId))
+        ).data.userId == request.auth.uid
+        && getAfter(
+          /databases/$(database)/documents/orders/$(string(request.resource.data.orderId))
+        ).data.paymentMethod == 'WALLET'
+        && getAfter(
+          /databases/$(database)/documents/orders/$(string(request.resource.data.orderId))
+        ).data.totalAmount == request.resource.data.amount;
+
+      // Giao dịch hoàn tiền Ví khi đơn WALLET bị hủy (khách hoặc admin).
+      allow create: if isActive()
+        && (
+          request.resource.data.userId == request.auth.uid
+          || isAdmin()
+        )
+        && request.resource.data.transactionCode == txId
+        && request.resource.data.type == 'REFUND'
+        && request.resource.data.status == 'SUCCESS'
+        && request.resource.data.mode == 'DEMO'
+        && request.resource.data.paymentMethod == 'WALLET'
+        && request.resource.data.amount is int
+        && request.resource.data.amount > 0
+        && request.resource.data.fee is int
+        && request.resource.data.fee == 0
+        && request.resource.data.orderId is int
+        && txId == 'REFUND' + string(request.resource.data.orderId)
+        && get(
+          /databases/$(database)/documents/orders/$(string(request.resource.data.orderId))
+        ).data.userId == request.resource.data.userId
+        && get(
+          /databases/$(database)/documents/orders/$(string(request.resource.data.orderId))
+        ).data.paymentMethod == 'WALLET'
+        && get(
+          /databases/$(database)/documents/orders/$(string(request.resource.data.orderId))
+        ).data.totalAmount == request.resource.data.amount
+        && getAfter(
+          /databases/$(database)/documents/orders/$(string(request.resource.data.orderId))
+        ).data.status == 'CANCELLED';
 
       allow update: if isActive()
         && resource.data.userId == request.auth.uid

@@ -6,6 +6,7 @@ import 'package:viet_du_ky/models/destination_image_model.dart';
 import 'package:viet_du_ky/models/destination_model.dart';
 import 'package:viet_du_ky/models/province_model.dart';
 import 'package:viet_du_ky/models/ticket_model.dart';
+import 'package:viet_du_ky/services/destination_search_filter.dart';
 
 class DestinationRepository {
   static final Random _ticketIdRandom = Random.secure();
@@ -39,8 +40,6 @@ class DestinationRepository {
             .collection('destinations')
             .where('status', isEqualTo: 'PUBLISHED');
     final snapshot = await query.get();
-    final normalizedKeyword = keyword?.trim().toLowerCase() ?? '';
-    final normalizedRegion = region?.trim().toUpperCase();
     final destinations = snapshot.docs
         .map((doc) => DestinationModel.fromFirestore(doc.id, doc.data()))
         .where((destination) {
@@ -48,39 +47,16 @@ class DestinationRepository {
           (destination.status != 'PUBLISHED' || destination.isDraft == 1)) {
         return false;
       }
-      if (onlyUnesco && destination.isUnesco != 1) return false;
-      if (normalizedRegion != null &&
-          normalizedRegion.isNotEmpty &&
-          normalizedRegion != 'ALL' &&
-          destination.region?.toUpperCase() != normalizedRegion) {
-        return false;
-      }
-      if (categoryId != null && destination.categoryId != categoryId) {
-        return false;
-      }
-      if (maxPrice != null && destination.basePrice > maxPrice) return false;
-      if (duration != null &&
-          duration.isNotEmpty &&
-          !destination.duration
-              .toLowerCase()
-              .contains(duration.toLowerCase())) {
-        return false;
-      }
-      if (travelStyles != null &&
-          travelStyles.any(
-            (style) => !destination.travelStyles
-                .toLowerCase()
-                .contains(style.toLowerCase()),
-          )) {
-        return false;
-      }
-      if (normalizedKeyword.isNotEmpty) {
-        final searchText =
-            '${destination.name} ${destination.summary} ${destination.address}'
-                .toLowerCase();
-        if (!searchText.contains(normalizedKeyword)) return false;
-      }
-      return true;
+      return DestinationSearchFilter.matches(
+        destination,
+        keyword: keyword,
+        region: region,
+        onlyUnesco: onlyUnesco,
+        maxPrice: maxPrice,
+        duration: duration,
+        travelStyles: travelStyles,
+        categoryId: categoryId,
+      );
     }).toList(growable: false);
     return Future.wait(
       destinations.map(_withTicketStock),
@@ -222,21 +198,25 @@ class DestinationRepository {
     return destination.copyWith(ticketStockQuantity: stock);
   }
 
-  Future<List<ProvinceModel>> getProvinces() async {
-    final snapshot = await _firestore
-        .collection('provinces')
-        .where('status', isEqualTo: 'ACTIVE')
-        .get();
+  Future<List<ProvinceModel>> getProvinces({bool includeInactive = false}) async {
+    final query = includeInactive
+        ? _firestore.collection('provinces')
+        : _firestore
+            .collection('provinces')
+            .where('status', isEqualTo: 'ACTIVE');
+    final snapshot = await query.get();
     return snapshot.docs
         .map((doc) => ProvinceModel.fromFirestore(doc.id, doc.data()))
         .toList(growable: false);
   }
 
-  Future<List<CategoryModel>> getCategories() async {
-    final snapshot = await _firestore
-        .collection('categories')
-        .where('status', isEqualTo: 'ACTIVE')
-        .get();
+  Future<List<CategoryModel>> getCategories({bool includeInactive = false}) async {
+    final query = includeInactive
+        ? _firestore.collection('categories')
+        : _firestore
+            .collection('categories')
+            .where('status', isEqualTo: 'ACTIVE');
+    final snapshot = await query.get();
     return snapshot.docs
         .map((doc) => CategoryModel.fromFirestore(doc.id, doc.data()))
         .toList(growable: false);
@@ -272,6 +252,13 @@ class DestinationRepository {
     });
   }
 
+  Future<void> setProvinceStatus(int provinceId, String status) async {
+    await _firestore.collection('provinces').doc('$provinceId').update({
+      'status': status,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
   Future<int> createCategory(CategoryModel category) async {
     return _firestore.runTransaction<int>((transaction) async {
       for (var attempt = 0; attempt < 16; attempt++) {
@@ -298,6 +285,13 @@ class DestinationRepository {
     await _firestore.collection('categories').doc('$id').update({
       ...category.toFirestore(),
       'legacyId': id,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<void> setCategoryStatus(int categoryId, String status) async {
+    await _firestore.collection('categories').doc('$categoryId').update({
+      'status': status,
       'updatedAt': FieldValue.serverTimestamp(),
     });
   }
@@ -344,10 +338,23 @@ class DestinationRepository {
   Future<int> createDestination({
     required DestinationModel destination,
     required List<String> galleryPaths,
+    double? childPrice,
+    int? adultStock,
+    int? childStock,
     bool includeAdminMetadata = true,
   }) async {
     final legacyId = DateTime.now().microsecondsSinceEpoch;
-    final created = destination.copyWith(destinationId: legacyId);
+    final resolvedAdultStock = adultStock ?? destination.maxCapacity;
+    final resolvedChildStock = childStock ?? destination.maxCapacity;
+    final resolvedChildPrice =
+        childPrice ?? (destination.basePrice * 0.65).roundToDouble();
+    final effectiveMaxCapacity = (adultStock != null || childStock != null)
+        ? (resolvedAdultStock + resolvedChildStock)
+        : destination.maxCapacity;
+    final created = destination.copyWith(
+      destinationId: legacyId,
+      maxCapacity: effectiveMaxCapacity,
+    );
     final data = created.toFirestore()
       ..['images'] = galleryPaths
           .asMap()
@@ -419,7 +426,7 @@ class DestinationRepository {
           ticketName: 'Vé người lớn',
           ticketType: 'ADULT',
           price: destination.basePrice,
-          stockQuantity: destination.maxCapacity,
+          stockQuantity: resolvedAdultStock,
         ).toFirestore()
           ..['createdAt'] = FieldValue.serverTimestamp()
           ..['updatedAt'] = FieldValue.serverTimestamp(),
@@ -431,8 +438,8 @@ class DestinationRepository {
           destinationId: legacyId,
           ticketName: 'Vé trẻ em',
           ticketType: 'CHILD',
-          price: (destination.basePrice * 0.65).roundToDouble(),
-          stockQuantity: destination.maxCapacity,
+          price: resolvedChildPrice,
+          stockQuantity: resolvedChildStock,
         ).toFirestore()
           ..['createdAt'] = FieldValue.serverTimestamp()
           ..['updatedAt'] = FieldValue.serverTimestamp(),

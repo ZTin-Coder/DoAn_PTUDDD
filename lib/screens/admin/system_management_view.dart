@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:viet_du_ky/providers/admin_controller.dart';
 import 'package:viet_du_ky/providers/auth_controller.dart';
@@ -12,6 +13,7 @@ import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_routes.dart';
 import 'package:viet_du_ky/widgets/common/admin_bottom_nav.dart';
 import 'package:viet_du_ky/widgets/common/app_network_image.dart';
+import 'package:viet_du_ky/widgets/common/user_avatar.dart';
 
 class SystemManagementView extends StatefulWidget {
   const SystemManagementView({super.key});
@@ -263,19 +265,180 @@ class _SystemManagementViewState extends State<SystemManagementView> {
     }
   }
 
-  Future<void> _handleBackupDatabase(AdminController adminCtrl) async {
-    final path = await adminCtrl.triggerLocalBackup();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: AppColors.primary,
+  Future<void> _confirmRevokeAdmin(
+    AdminController adminCtrl,
+    UserModel user,
+  ) async {
+    final uid = user.firebaseUid;
+    if (uid == null || !user.canBeDemotedFromAdmin) {
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Thu hồi quyền ADMIN?'),
         content: Text(
-          'Sao lưu Firebase thành công tại: ${path.split('/').last}',
-          style: GoogleFonts.beVietnamPro(fontSize: 12),
+          'Tài khoản ${user.fullName} (${user.email}) sẽ trở lại quyền TRAVELER.',
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Thu hồi'),
+          ),
+        ],
       ),
     );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await adminCtrl.updateUserRoleStatus(
+        uid: uid,
+        role: 'TRAVELER',
+        status: 'ACTIVE',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Đã thu hồi quyền ADMIN của ${user.fullName}.'),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Không thể thu hồi quyền ADMIN: $error')),
+      );
+    }
+  }
+
+  Future<void> _handleBackupDatabase(AdminController adminCtrl) async {
+    final summary = adminCtrl.buildBackupSummaryJson();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Sao lưu dữ liệu Firebase'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Bản sao lưu đầy đủ cần quyền Admin SDK nên không thể chạy trong '
+                'ứng dụng. Chạy trên máy quản trị:\n',
+              ),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const SelectableText(
+                  'cd tools\n'
+                  'set FIREBASE_PROJECT_ID=vietdukyproject\n'
+                  'node backup_firestore.js',
+                  style: TextStyle(fontFamily: 'monospace', fontSize: 12),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text('Tóm tắt số lượng bản ghi hiện có:'),
+              const SizedBox(height: 6),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: SelectableText(
+                  summary,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Đóng'),
+          ),
+          FilledButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: summary));
+              await adminCtrl.markBackupSummaryExported();
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Đã sao chép JSON tóm tắt.')),
+              );
+            },
+            icon: const Icon(Icons.copy_rounded, size: 16),
+            label: const Text('Sao chép JSON'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _confirmToggleBlock(
+    AdminController adminCtrl,
+    UserModel user,
+  ) async {
+    final uid = user.firebaseUid;
+    if (uid == null || user.role.toUpperCase() != 'TRAVELER') return;
+    final blocking = user.status.toUpperCase() == 'ACTIVE';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(blocking ? 'Khóa tài khoản?' : 'Mở khóa tài khoản?'),
+        content: Text(
+          blocking
+              ? '${user.fullName} (${user.email}) sẽ không thể đăng nhập cho tới khi được mở khóa.'
+              : '${user.fullName} (${user.email}) sẽ có thể đăng nhập trở lại.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(blocking ? 'Khóa' : 'Mở khóa'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await adminCtrl.updateUserRoleStatus(
+        uid: uid,
+        role: 'TRAVELER',
+        status: blocking ? 'BLOCKED' : 'ACTIVE',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            blocking
+                ? 'Đã khóa tài khoản ${user.fullName}.'
+                : 'Đã mở khóa tài khoản ${user.fullName}.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Không thể cập nhật tài khoản: $error')),
+      );
+    }
   }
 
   Future<void> _handleAdminLogout() async {
@@ -298,6 +461,7 @@ class _SystemManagementViewState extends State<SystemManagementView> {
     return Scaffold(
       backgroundColor: AppColors.surface,
       body: Stack(
+        fit: StackFit.expand,
         children: [
           SingleChildScrollView(
             padding: EdgeInsets.only(
@@ -509,7 +673,7 @@ class _SystemManagementViewState extends State<SystemManagementView> {
                 onPressed: () => _handleBackupDatabase(adminCtrl),
                 icon: const Icon(Icons.backup_outlined, size: 16),
                 label: Text(
-                  'Sao lưu ngay',
+                  'Xuất tóm tắt',
                   style: GoogleFonts.beVietnamPro(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -527,6 +691,7 @@ class _SystemManagementViewState extends State<SystemManagementView> {
     AdminController adminCtrl,
     List<UserModel> users,
   ) {
+    final currentUid = AuthController.instance.currentUser?.firebaseUid;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -549,6 +714,15 @@ class _SystemManagementViewState extends State<SystemManagementView> {
             final canPromote = user.role.toUpperCase() == 'TRAVELER' &&
                 user.status.toUpperCase() == 'ACTIVE' &&
                 user.firebaseUid != null;
+            final canRevokeAdmin = user.canBeDemotedFromAdmin &&
+                user.firebaseUid != null &&
+                user.firebaseUid != currentUid;
+            final isSelfAdmin = user.isAdmin &&
+                !user.isPrimaryAdmin &&
+                user.firebaseUid == currentUid;
+            final canBlockToggle = user.role.toUpperCase() == 'TRAVELER' &&
+                user.firebaseUid != null;
+
             return Container(
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.all(10),
@@ -556,43 +730,147 @@ class _SystemManagementViewState extends State<SystemManagementView> {
                 color: AppColors.surfaceContainerLow,
                 borderRadius: BorderRadius.circular(16),
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  AppNetworkImage(
-                    imageUrl: user.avatarPath ?? AppConstants.adminAvatarUrl,
-                    width: 40,
-                    height: 40,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${user.fullName} (${user.userCode})',
-                          style: GoogleFonts.beVietnamPro(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.onSurface,
-                          ),
+                  Row(
+                    children: [
+                      UserAvatar(
+                        imageUrl: user.avatarPath,
+                        size: 40,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${user.fullName} (${user.userCode})',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.beVietnamPro(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.onSurface,
+                              ),
+                            ),
+                            Text(
+                              '${user.email} • ${user.role} • ${user.status}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.beVietnamPro(
+                                fontSize: 11,
+                                color: AppColors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ),
-                        Text(
-                          '${user.email} • ${user.role} • ${user.status}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.beVietnamPro(
-                            fontSize: 11,
-                            color: AppColors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                  if (canPromote)
-                    TextButton(
-                      onPressed: () => _confirmPromoteToAdmin(adminCtrl, user),
-                      child: const Text('Cấp ADMIN'),
+                  if (user.isPrimaryAdmin ||
+                      isSelfAdmin ||
+                      canRevokeAdmin ||
+                      canPromote ||
+                      canBlockToggle)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (user.isPrimaryAdmin)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.secondaryContainer,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                'Admin chính (Mặc định)',
+                                style: GoogleFonts.beVietnamPro(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.onSecondaryContainer,
+                                ),
+                              ),
+                            ),
+                          if (isSelfAdmin)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceContainerHigh,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                'Đang đăng nhập',
+                                style: GoogleFonts.beVietnamPro(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          if (canRevokeAdmin)
+                            OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                foregroundColor: AppColors.error,
+                                side: BorderSide(
+                                  color: AppColors.error.withValues(alpha: 0.45),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 4,
+                                ),
+                              ),
+                              onPressed: () =>
+                                  _confirmRevokeAdmin(adminCtrl, user),
+                              child: const Text('Thu hồi ADMIN'),
+                            ),
+                          if (canPromote)
+                            OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 4,
+                                ),
+                              ),
+                              onPressed: () =>
+                                  _confirmPromoteToAdmin(adminCtrl, user),
+                              child: const Text('Cấp ADMIN'),
+                            ),
+                          if (canBlockToggle)
+                            OutlinedButton(
+                              onPressed: () =>
+                                  _confirmToggleBlock(adminCtrl, user),
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 4,
+                                ),
+                                foregroundColor:
+                                    user.status.toUpperCase() == 'ACTIVE'
+                                        ? AppColors.error
+                                        : AppColors.secondary,
+                              ),
+                              child: Text(
+                                user.status.toUpperCase() == 'ACTIVE'
+                                    ? 'Khóa'
+                                    : 'Mở khóa',
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                 ],
               ),
@@ -731,6 +1009,40 @@ class _SystemManagementViewState extends State<SystemManagementView> {
                         : risk.reasons.join(' • ')),
                     const Text('Chỉ là gợi ý; admin tự quyết định.',
                         style: TextStyle(fontSize: 11)),
+                    if ((r.aiNote ?? '').trim().isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.tertiaryFixed.withValues(alpha: 0.55),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              Icons.auto_awesome_outlined,
+                              size: 16,
+                              color: AppColors.tertiary,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                r.aiNote!.trim(),
+                                style: GoogleFonts.beVietnamPro(
+                                  fontSize: 12,
+                                  color: AppColors.onSurface,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                   // Hiển thị toàn bộ nội dung để admin có thể kiểm duyệt.
                   Text(r.comment),

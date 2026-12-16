@@ -4,11 +4,12 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:viet_du_ky/providers/admin_controller.dart';
 import 'package:viet_du_ky/providers/auth_controller.dart';
 import 'package:viet_du_ky/utils/app_colors.dart';
+import 'package:viet_du_ky/services/dashboard_stats.dart';
 import 'package:viet_du_ky/utils/app_constants.dart';
 import 'package:viet_du_ky/utils/app_formatters.dart';
 import 'package:viet_du_ky/utils/app_routes.dart';
 import 'package:viet_du_ky/widgets/common/admin_bottom_nav.dart';
-import 'package:viet_du_ky/widgets/common/app_network_image.dart';
+import 'package:viet_du_ky/widgets/common/user_avatar.dart';
 
 class AdminDashboardView extends StatefulWidget {
   const AdminDashboardView({super.key});
@@ -18,12 +19,7 @@ class AdminDashboardView extends StatefulWidget {
 }
 
 class _AdminDashboardViewState extends State<AdminDashboardView> {
-  static const List<String> _timePeriods = [
-    'Hôm nay',
-    'Tuần này',
-    'Tháng 11',
-    'Quý IV',
-  ];
+  static const List<DashboardPeriod> _timePeriods = DashboardPeriod.values;
 
   @override
   void initState() {
@@ -51,18 +47,13 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
   Widget build(BuildContext context) {
     final adminCtrl = AdminController.instance;
     final adminUser = AuthController.instance.currentUser;
-    final stats = adminCtrl.dashboardStats;
-
-    final totalRevenue =
-        (stats['totalRevenue'] as num?)?.toDouble() ?? 1270670000;
-    final pendingCount = (stats['pendingCount'] as int?) ?? 2;
-    final totalOrders = (stats['totalOrders'] as int?) ?? 148;
-    final totalGuests = (stats['totalGuests'] as int?) ?? 320;
-    final avgRating = (stats['avgRating'] as num?)?.toDouble() ?? 4.9;
+    final stats = adminCtrl.dashboard;
+    final pendingCount = stats.pendingCount;
 
     return Scaffold(
       backgroundColor: AppColors.surface,
       body: Stack(
+        fit: StackFit.expand,
         children: [
           RefreshIndicator(
             color: AppColors.primary,
@@ -80,16 +71,15 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
                 children: [
                   _buildTimePeriodSelector(adminCtrl),
                   const SizedBox(height: 16),
-                  _buildRevenueHeroCard(totalRevenue, pendingCount),
-                  const SizedBox(height: 16),
-                  _buildOperationalBentoGrid(
-                    totalOrders: totalOrders,
-                    totalGuests: totalGuests,
-                    pendingCount: pendingCount,
-                    avgRating: avgRating,
+                  _buildRevenueHeroCard(
+                    stats.revenue,
+                    pendingCount,
+                    adminCtrl.dashboardPeriod.label,
                   ),
+                  const SizedBox(height: 16),
+                  _buildOperationalBentoGrid(stats),
                   const SizedBox(height: 20),
-                  _buildWeeklyPerformanceChartCard(),
+                  _buildWeeklyPerformanceChartCard(stats),
                   const SizedBox(height: 20),
                   _buildQuickAdminShortcuts(context, pendingCount),
                   const SizedBox(height: 20),
@@ -144,42 +134,51 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: const BoxDecoration(
-                            color: AppColors.emeraldPulse,
-                            shape: BoxShape.circle,
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: AppColors.emeraldPulse,
+                              shape: BoxShape.circle,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          'TRUNG TÂM ĐIỀU HÀNH DI SẢN',
-                          style: GoogleFonts.beVietnamPro(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.5,
-                            color: AppColors.secondary,
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'TRUNG TÂM ĐIỀU HÀNH DI SẢN',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.beVietnamPro(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.5,
+                                color: AppColors.secondary,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                    Text(
-                      fullName ?? 'Trần Hoàng Long',
-                      style: GoogleFonts.beVietnamPro(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primary,
+                        ],
                       ),
-                    ),
-                  ],
+                      Text(
+                        fullName ?? 'Trần Hoàng Long',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.beVietnamPro(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 8),
                 Row(
                   children: [
                     GestureDetector(
@@ -220,11 +219,9 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
                         context,
                         AppRoutes.systemManagement,
                       ),
-                      child: AppNetworkImage(
-                        imageUrl: avatarPath ?? AppConstants.adminAvatarUrl,
-                        width: 36,
-                        height: 36,
-                        borderRadius: BorderRadius.circular(999),
+                      child: UserAvatar(
+                        imageUrl: avatarPath,
+                        size: 36,
                       ),
                     ),
                   ],
@@ -246,9 +243,9 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (context, idx) {
           final period = _timePeriods[idx];
-          final isSelected = adminCtrl.dashboardTimeFilter == period;
+          final isSelected = adminCtrl.dashboardPeriod == period;
           return GestureDetector(
-            onTap: () => adminCtrl.setDashboardTimeFilter(period),
+            onTap: () => adminCtrl.setDashboardPeriod(period),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 200),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
@@ -259,7 +256,7 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
-                period,
+                period.label,
                 style: GoogleFonts.beVietnamPro(
                   fontSize: 12,
                   fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
@@ -275,7 +272,11 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
     );
   }
 
-  Widget _buildRevenueHeroCard(double totalRevenue, int pendingCount) {
+  Widget _buildRevenueHeroCard(
+    double totalRevenue,
+    int pendingCount,
+    String periodLabel,
+  ) {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -321,13 +322,13 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
                 child: Row(
                   children: [
                     const Icon(
-                      Icons.trending_up_rounded,
+                      Icons.calendar_month_rounded,
                       size: 14,
                       color: AppColors.onSecondaryFixed,
                     ),
                     const SizedBox(width: 4),
                     Text(
-                      '+18.4% kỳ trước',
+                      periodLabel,
                       style: GoogleFonts.beVietnamPro(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
@@ -374,12 +375,11 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
     );
   }
 
-  Widget _buildOperationalBentoGrid({
-    required int totalOrders,
-    required int totalGuests,
-    required int pendingCount,
-    required double avgRating,
-  }) {
+  Widget _buildOperationalBentoGrid(DashboardStats stats) {
+    final totalOrders = stats.totalOrders;
+    final totalGuests = stats.totalGuests;
+    final pendingCount = stats.pendingCount;
+    final avgRating = stats.avgRating;
     return Column(
       children: [
         Row(
@@ -389,7 +389,9 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
                 icon: Icons.confirmation_number_rounded,
                 label: 'Tổng đơn đặt chỗ',
                 value: '$totalOrders',
-                subText: '96.5% tỷ lệ hoàn tất',
+                subText: stats.completedCount + stats.paidCount == 0
+                    ? 'Chưa có chuyến đã thanh toán'
+                    : '${(stats.completionRate * 100).toStringAsFixed(1)}% tỷ lệ hoàn tất',
                 accentColor: AppColors.secondary,
               ),
             ),
@@ -399,7 +401,7 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
                 icon: Icons.groups_rounded,
                 label: 'Lượt lữ khách',
                 value: '$totalGuests',
-                subText: '+42 khách tuần này',
+                subText: 'Khách của đơn đã thanh toán trong kỳ',
                 accentColor: AppColors.primary,
               ),
             ),
@@ -422,8 +424,12 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
               child: _buildKpiBox(
                 icon: Icons.star_rounded,
                 label: 'Chỉ số hài lòng',
-                value: '$avgRating / 5.0',
-                subText: 'Chuẩn Di sản 5 sao',
+                value: avgRating == null
+                    ? 'Chưa có'
+                    : '${avgRating.toStringAsFixed(1)} / 5.0',
+                subText: stats.ratingCount == 0
+                    ? 'Chưa có đánh giá hiển thị'
+                    : 'Từ ${stats.ratingCount} đánh giá đã duyệt',
                 accentColor: AppColors.starGold,
               ),
             ),
@@ -498,9 +504,15 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
     );
   }
 
-  Widget _buildWeeklyPerformanceChartCard() {
-    final days = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
-    final ratios = [0.55, 0.72, 0.64, 0.85, 0.78, 0.96, 0.88];
+  Widget _buildWeeklyPerformanceChartCard(DashboardStats stats) {
+    final days = [
+      for (final d in stats.dailyDates) DashboardCalculator.weekdayLabel(d),
+    ];
+    final maxValue = stats.dailyRevenue.fold<double>(0, (a, b) => a > b ? a : b);
+    final ratios = [
+      for (final v in stats.dailyRevenue) maxValue <= 0 ? 0.04 : (v / maxValue).clamp(0.04, 1.0),
+    ];
+    final peakIndex = maxValue <= 0 ? -1 : stats.dailyRevenue.indexOf(maxValue);
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -521,7 +533,7 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Tăng trưởng đặt tour 7 ngày qua',
+                'Doanh thu 7 ngày gần nhất',
                 style: GoogleFonts.beVietnamPro(
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
@@ -544,13 +556,21 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
               crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: List.generate(days.length, (idx) {
-                final isPeak = idx == 5;
+                final isPeak = idx == peakIndex;
                 return Column(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
+                    Text(
+                      (stats.dailyRevenue[idx] / 1000000).toStringAsFixed(1),
+                      style: GoogleFonts.beVietnamPro(
+                        fontSize: 9,
+                        color: AppColors.outline,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
                     Container(
                       width: 26,
-                      height: 88 * ratios[idx],
+                      height: 70 * ratios[idx],
                       decoration: BoxDecoration(
                         color: isPeak
                             ? AppColors.primary
@@ -659,7 +679,7 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
     BuildContext context,
     AdminController adminCtrl,
   ) {
-    final recentOrders = adminCtrl.adminOrders.take(3).toList();
+    final recentOrders = adminCtrl.recentOrders;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -672,14 +692,19 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Đơn đặt tour mới nhất',
-                style: GoogleFonts.beVietnamPro(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.primary,
+              Expanded(
+                child: Text(
+                  'Đơn đặt tour mới nhất',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.beVietnamPro(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               GestureDetector(
                 onTap: () => Navigator.pushReplacementNamed(
                   context,
@@ -707,6 +732,16 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
             )
           else
             ...recentOrders.map((o) {
+              final statusLabel = switch (o.status.toUpperCase()) {
+                'PENDING' => 'Chờ duyệt',
+                'PAID' => 'Đã duyệt',
+                'COMPLETED' => 'Hoàn thành',
+                'CANCELLED' => 'Đã hủy',
+                _ => o.status,
+              };
+              final timeLabel = o.createdAt.isEmpty
+                  ? ''
+                  : ' • ${AppFormatters.formatRelativeTime(o.createdAt)}';
               return Container(
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(12),
@@ -723,6 +758,8 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
                         children: [
                           Text(
                             '${o.orderCode} • ${o.contactName}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.beVietnamPro(
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
@@ -730,7 +767,7 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
                             ),
                           ),
                           Text(
-                            '${o.destinationName ?? 'Vịnh Hạ Long'} (${o.guestSummaryText})',
+                            '${o.destinationName ?? 'Tour du lịch'} (${o.guestSummaryText}) • $statusLabel$timeLabel',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.beVietnamPro(
@@ -741,6 +778,7 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
                         ],
                       ),
                     ),
+                    const SizedBox(width: 8),
                     Text(
                       AppFormatters.formatCurrency(o.totalAmount),
                       style: GoogleFonts.beVietnamPro(

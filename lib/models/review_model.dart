@@ -14,7 +14,8 @@ class ReviewModel {
   final String? imagePath; // Danh sách URL cách nhau dấu phẩy
   final String? visitDate;
   final String status; // 'PENDING' | 'VISIBLE' | 'HIDDEN'
-  final String? moderationNote;
+  final String? moderationNote; // Lý do admin ẩn (hiển thị cho khách)
+  final String? aiNote; // Kết quả AI pre-check (chỉ admin xem)
   final String createdAt;
   final String updatedAt;
 
@@ -51,6 +52,7 @@ class ReviewModel {
     this.visitDate,
     this.status = 'VISIBLE',
     this.moderationNote,
+    this.aiNote,
     required this.createdAt,
     required this.updatedAt,
     this.orderId,
@@ -132,6 +134,7 @@ class ReviewModel {
       visitDate: data['visitDate'] as String?,
       status: (data['status'] ?? 'PENDING') as String,
       moderationNote: data['moderationNote'] as String?,
+      aiNote: data['aiNote'] as String?,
       createdAt:
           createdAt is Timestamp ? createdAt.toDate().toIso8601String() : '',
       updatedAt:
@@ -170,6 +173,7 @@ class ReviewModel {
       'visitDate': visitDate,
       'status': status,
       'moderationNote': moderationNote,
+      'aiNote': aiNote,
       'orderId': orderId,
       'sceneryRating': sceneryRating,
       'serviceRating': serviceRating,

@@ -11,6 +11,7 @@ class WalletTransactionModel {
 
   static const String methodBankQr = 'BANK_QR';
   static const String methodBankCard = 'BANK_CARD';
+  static const String methodWallet = 'WALLET';
   static const String modeDemo = 'DEMO';
 
   final String id;
@@ -26,6 +27,7 @@ class WalletTransactionModel {
   final String sourceAccount;
   final String beneficiary;
   final String note;
+  final int? orderId; // Đơn liên quan (PAYMENT / REFUND)
   final DateTime? createdAt;
   final DateTime? completedAt;
   final DateTime? updatedAt;
@@ -44,6 +46,7 @@ class WalletTransactionModel {
     String? sourceAccount,
     this.beneficiary = 'Việt Du Ký Travel',
     this.note = 'Nạp tiền vào Ví Du Ký Pay',
+    this.orderId,
     this.createdAt,
     this.completedAt,
     this.updatedAt,
@@ -63,13 +66,20 @@ class WalletTransactionModel {
   bool get isCancelled => status == statusCancelled;
   bool get isBankQr => paymentMethod == methodBankQr;
   bool get isBankCard => paymentMethod == methodBankCard;
+  bool get isWallet => paymentMethod == methodWallet;
+  bool get isPayment => type == typePayment;
+  bool get isRefund => type == typeRefund;
 
   static String methodLabelFor(String method) {
     switch (method.toUpperCase()) {
+      case methodWallet:
+        return 'Ví Du Ký Pay';
       case methodBankCard:
         return 'Thẻ ngân hàng / Thẻ quốc tế';
       case methodBankQr:
         return 'Chuyển khoản / Quét mã QR';
+      case 'CASH':
+        return 'Tiền mặt khi khởi hành';
       default:
         return method;
     }
@@ -124,6 +134,7 @@ class WalletTransactionModel {
       sourceAccount: data['sourceAccount'] as String?,
       beneficiary: (data['beneficiary'] ?? 'Việt Du Ký Travel') as String,
       note: (data['note'] ?? 'Nạp tiền vào Ví Du Ký Pay') as String,
+      orderId: (data['orderId'] as num?)?.toInt(),
       createdAt: _parseTimestamp(data['createdAt']),
       completedAt: _parseTimestamp(data['completedAt']),
       updatedAt: _parseTimestamp(data['updatedAt']),
@@ -144,6 +155,7 @@ class WalletTransactionModel {
       'sourceAccount': sourceAccount,
       'beneficiary': beneficiary,
       'note': note,
+      if (orderId != null) 'orderId': orderId,
     };
   }
 
@@ -161,6 +173,7 @@ class WalletTransactionModel {
     String? sourceAccount,
     String? beneficiary,
     String? note,
+    int? orderId,
     DateTime? createdAt,
     DateTime? completedAt,
     DateTime? updatedAt,
@@ -179,6 +192,7 @@ class WalletTransactionModel {
       sourceAccount: sourceAccount ?? this.sourceAccount,
       beneficiary: beneficiary ?? this.beneficiary,
       note: note ?? this.note,
+      orderId: orderId ?? this.orderId,
       createdAt: createdAt ?? this.createdAt,
       completedAt: completedAt ?? this.completedAt,
       updatedAt: updatedAt ?? this.updatedAt,
