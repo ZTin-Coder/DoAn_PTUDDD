@@ -229,6 +229,10 @@ class AuthRepository {
     );
   }
 
+  static String normalizePhone(String phone) {
+    return phone.replaceAll(RegExp(r'[\s\-\(\)]'), '').trim();
+  }
+
   Future<void> changePassword({
     required String oldPassword,
     required String newPassword,
@@ -239,6 +243,43 @@ class AuthRepository {
       throw StateError('Không tìm thấy tài khoản đang đăng nhập.');
     }
     await user.updatePassword(newPassword);
+  }
+
+  Future<String> resetPasswordToRegisteredPhone({
+    required String confirmedPhone,
+    String? fallbackPhone,
+  }) async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw StateError('Không tìm thấy tài khoản đang đăng nhập.');
+    }
+
+    final profile = await getProfile(user.uid);
+    final registeredPhone =
+        (profile?.phone?.trim().isNotEmpty ?? false)
+            ? profile!.phone!
+            : (fallbackPhone ?? '');
+    final expected = normalizePhone(registeredPhone);
+    final actual = normalizePhone(confirmedPhone);
+
+    if (expected.isEmpty) {
+      throw ArgumentError(
+        'Tài khoản chưa có số điện thoại đăng ký. Vui lòng cập nhật ở mục Thông tin liên hệ.',
+      );
+    }
+    if (actual != expected) {
+      throw ArgumentError(
+        'Số điện thoại xác nhận không khớp với số đã đăng ký.',
+      );
+    }
+    if (expected.length < 6) {
+      throw ArgumentError(
+        'Số điện thoại đăng ký phải có ít nhất 6 ký tự để đặt làm mật khẩu.',
+      );
+    }
+
+    await user.updatePassword(expected);
+    return expected;
   }
 
   UserModel _fromFirestore(String uid, Map<String, dynamic> data) {

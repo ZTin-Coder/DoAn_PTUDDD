@@ -164,6 +164,20 @@ class AuthService {
     );
   }
 
+  Future<String> resetPasswordToRegisteredPhone({
+    required String confirmedPhone,
+    String? fallbackPhone,
+  }) {
+    final normalized = AuthRepository.normalizePhone(confirmedPhone);
+    if (normalized.isEmpty) {
+      throw ArgumentError('Vui lòng nhập số điện thoại đã đăng ký.');
+    }
+    return _repository.resetPasswordToRegisteredPhone(
+      confirmedPhone: normalized,
+      fallbackPhone: fallbackPhone,
+    );
+  }
+
   String messageForError(Object error) {
     if (error is FirebaseAuthException) return _authError(error.code);
     if (error is GoogleSignInException &&
