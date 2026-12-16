@@ -13,6 +13,11 @@ class AuthRepository {
   final FirebaseAuth _auth;
   final FirebaseFirestore _firestore;
   static Future<void>? _googleInit;
+  static const String _googleServerClientId =
+      '887763100575-tmqceo6ua0v63b058a6dqnl37s6bjfgs.apps.googleusercontent.com';
+
+  Future<void> _ensureGoogleInitialized() => _googleInit ??=
+      GoogleSignIn.instance.initialize(serverClientId: _googleServerClientId);
 
   Future<UserModel?> getProfile(String uid) async {
     final snapshot = await _firestore.collection('users').doc(uid).get();
@@ -147,13 +152,15 @@ class AuthRepository {
   }
 
   Future<void> logout() async {
-  await _auth.signOut();
+    await _auth.signOut();
 
-  if (_googleInit != null) {
-    await _googleInit;
-    await GoogleSignIn.instance.signOut();
+    if (_googleInit != null) {
+      try {
+        await _googleInit;
+        await GoogleSignIn.instance.signOut();
+      } catch (_) {}
+    }
   }
-}
 
   Future<bool> updateProfile({
     required String uid,
@@ -211,22 +218,55 @@ class AuthRepository {
     await user.reauthenticateWithCredential(credential);
   }
 
+  GoogleAuthProvider _buildGoogleProvider() {
+    return GoogleAuthProvider()
+      ..addScope('email')
+      ..addScope('profile')
+      ..setCustomParameters({'prompt': 'select_account'});
+  }
+
+  bool _shouldFallbackToProviderFlow(GoogleSignInException error) {
+    return error.code != GoogleSignInExceptionCode.canceled &&
+        error.code != GoogleSignInExceptionCode.interrupted;
+  }
+
+  Future<UserCredential> _signInWithGoogleCredentialOrProvider() async {
+    try {
+      await _ensureGoogleInitialized();
+      final googleUser = await GoogleSignIn.instance.authenticate();
+      final idToken = googleUser.authentication.idToken;
+      if (idToken == null) {
+        throw StateError('Không lấy được Google ID Token.');
+      }
+      final credential = GoogleAuthProvider.credential(idToken: idToken);
+      return await _auth.signInWithCredential(credential);
+    } on GoogleSignInException catch (error) {
+      if (!_shouldFallbackToProviderFlow(error)) rethrow;
+      return _auth.signInWithProvider(_buildGoogleProvider());
+    }
+  }
+
   Future<void> reauthenticateWithGoogle() async {
     final user = _auth.currentUser;
     if (user == null) {
       throw StateError('Không tìm thấy tài khoản đang đăng nhập.');
     }
 
-    await (_googleInit ??= GoogleSignIn.instance.initialize());
-    final googleUser = await GoogleSignIn.instance.authenticate();
-    final idToken = googleUser.authentication.idToken;
-    if (idToken == null) {
-      throw StateError('Không lấy được Google ID Token để xác minh.');
-    }
+    try {
+      await _ensureGoogleInitialized();
+      final googleUser = await GoogleSignIn.instance.authenticate();
+      final idToken = googleUser.authentication.idToken;
+      if (idToken == null) {
+        throw StateError('Không lấy được Google ID Token để xác minh.');
+      }
 
-    await user.reauthenticateWithCredential(
-      GoogleAuthProvider.credential(idToken: idToken),
-    );
+      await user.reauthenticateWithCredential(
+        GoogleAuthProvider.credential(idToken: idToken),
+      );
+    } on GoogleSignInException catch (error) {
+      if (!_shouldFallbackToProviderFlow(error)) rethrow;
+      await user.reauthenticateWithProvider(_buildGoogleProvider());
+    }
   }
 
   Future<void> changePassword({
@@ -241,51 +281,11 @@ class AuthRepository {
     await user.updatePassword(newPassword);
   }
 
-  UserModel _fromFirestore(String uid, Map<String, dynamic> data) {
-    final createdAt = data['createdAt'];
-    final updatedAt = data['updatedAt'];
-    return UserModel(
-      firebaseUid: uid,
-      email: (data['email'] ?? '') as String,
-      passwordHash: '',
-      fullName: (data['fullName'] ?? '') as String,
-      phone: data['phone'] as String?,
-      avatarPath: data['avatarUrl'] as String?,
-      role: (data['role'] ?? 'TRAVELER') as String,
-      status: (data['status'] ?? 'ACTIVE') as String,
-      createdAt:
-          createdAt is Timestamp ? createdAt.toDate().toIso8601String() : '',
-      updatedAt:
-          updatedAt is Timestamp ? updatedAt.toDate().toIso8601String() : '',
-      userCode: (data['userCode'] ?? '#VDK-001') as String,
-      title: (data['title'] ?? 'Hội viên Lữ Hành') as String,
-      memberTier: (data['memberTier'] ?? 'ĐỒNG') as String,
-      rewardPoints: (data['rewardPoints'] as num?)?.toInt() ?? 0,
-      walletBalance: (data['walletBalance'] as num?)?.toDouble() ?? 0,
-      subRole: (data['subRole'] ?? 'TRAVELER') as String,
-    );
-  }
+  UserModel _fromFirestore(String uid, Map<String, dynamic> data) =>
+      UserModel.fromFirestore(uid, data);
 
   Future<UserModel> loginWithGoogle() async {
-  final google = GoogleSignIn.instance;
-
-  await (_googleInit ??= google.initialize(
-  serverClientId:
-      '887763100575-tmqceo6ua0v63b058a6dqnl37s6bjfgs.apps.googleusercontent.com',
-));
-
-  final googleUser = await google.authenticate();
-  final idToken = googleUser.authentication.idToken;
-
-  if (idToken == null) {
-    throw StateError('Không lấy được Google ID Token.');
-  }
-
-  final credential = GoogleAuthProvider.credential(
-    idToken: idToken,
-  );
-
-  final result = await _auth.signInWithCredential(credential);
+  final result = await _signInWithGoogleCredentialOrProvider();
   final user = result.user;
 
   if (user == null) {
@@ -301,13 +301,21 @@ class AuthRepository {
       final snapshot = await transaction.get(doc);
 
       if (!snapshot.exists) {
+        final rawName = (user.displayName ?? '').trim();
+        final safeName = rawName.isEmpty
+            ? 'Lữ khách'
+            : (rawName.length > 100 ? rawName.substring(0, 100) : rawName);
+        final rawPhone = (user.phoneNumber ?? '').trim();
+        final safePhone =
+            rawPhone.length > 20 ? rawPhone.substring(0, 20) : rawPhone;
+        final photoUrl = user.photoURL?.trim();
+
         transaction.set(doc, {
-          'fullName': user.displayName ?? 'Lữ khách',
-          'email': user.email ?? '',
-          'phone': user.phoneNumber ?? '',
-          'avatarUrl': (user.photoURL?.trim().isNotEmpty ?? false)
-              ? user.photoURL!.trim()
-              : null,
+          'fullName': safeName,
+          'email': (user.email ?? '').trim(),
+          'phone': safePhone,
+          'avatarUrl':
+              (photoUrl != null && photoUrl.isNotEmpty) ? photoUrl : null,
           'role': 'TRAVELER',
           'status': 'ACTIVE',
           'userCode':
